@@ -1,0 +1,70 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { MarketSpec, canonicalize, hashSpec, buildName } from "../lib/spec";
+
+const base = {
+  question: "Will it rain?",
+  resolvesYesIf: "Rain recorded",
+  resolvesNoIf: "No rain recorded",
+  sourceUrl: "https://example.com/weather",
+  deadline: 1900000000,
+};
+
+test("hash stable under key reorder", () => {
+  const a = MarketSpec.parse(base);
+  const b = MarketSpec.parse({ deadline: base.deadline, sourceUrl: base.sourceUrl, resolvesNoIf: base.resolvesNoIf, resolvesYesIf: base.resolvesYesIf, question: base.question });
+  assert.equal(canonicalize(a), canonicalize(b));
+  assert.equal(hashSpec(a), hashSpec(b));
+  assert.match(hashSpec(a), /^[0-9a-f]{64}$/);
+});
+
+test("hash changes on one-char change", () => {
+  assert.notEqual(hashSpec(MarketSpec.parse(base)), hashSpec(MarketSpec.parse({ ...base, question: "Will it rain!" })));
+});
+
+test("rejects unknown key, missing sourceUrl, missing deadline, ftp/file", () => {
+  assert.throws(() => MarketSpec.parse({ ...base, extra: 1 }));
+  const { sourceUrl, ...noUrl } = base;
+  assert.throws(() => MarketSpec.parse(noUrl));
+  const { deadline, ...noDl } = base;
+  assert.throws(() => MarketSpec.parse(noDl));
+  assert.throws(() => MarketSpec.parse({ ...base, sourceUrl: "ftp://example.com/x" }));
+  assert.throws(() => MarketSpec.parse({ ...base, sourceUrl: "file:///etc/passwd" }));
+});
+
+const H = "a".repeat(64);
+function check(q: string) {
+  const n = buildName(q, H);
+  assert.ok(Buffer.byteLength(n) <= 64, `bytes ${Buffer.byteLength(n)}`);
+  assert.ok(n.endsWith("|" + H.slice(0, 12)));
+  assert.equal(Buffer.from(n, "utf8").toString("utf8"), n);
+  assert.ok(!n.includes("�"));
+  return n.slice(0, -13);
+}
+
+test("buildName limits", () => {
+  check("x".repeat(200));
+  check("é".repeat(40));
+  check("😀".repeat(30));
+  assert.equal(check("Short?"), "Short?");
+});
+
+test("buildName never splits graphemes", () => {
+  const fam = "👨‍👩‍👧‍👦"; // 25 bytes
+  const flag = "🇺🇸"; // 8 bytes
+  for (const unit of [fam, flag]) {
+    for (let pad = 0; pad < 30; pad++) {
+      const kept = check("a".repeat(pad) + unit + unit);
+      const rest = kept.slice(pad);
+      assert.ok(rest === "" || rest === unit || rest === unit + unit, JSON.stringify(rest));
+    }
+  }
+});
+
+test("lone surrogates are rejected in question and buildName", () => {
+  const base = { question: "abc\uD83D", resolvesYesIf: "y", resolvesNoIf: "n", sourceUrl: "https://example.com", deadline: 1 };
+  assert.equal(MarketSpec.safeParse(base).success, false);
+  assert.equal(MarketSpec.safeParse({ ...base, question: "abc\uDE00" }).success, false);
+  assert.equal(MarketSpec.safeParse({ ...base, question: "ok \u{1F600}" }).success, true);
+  assert.throws(() => buildName("abc\uD83D", "0".repeat(64)));
+});

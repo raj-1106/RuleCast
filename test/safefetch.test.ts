@@ -1,0 +1,96 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { isBlockedIp, safeFetch } from '../lib/safefetch';
+
+test('isBlockedIp blocks private/special addresses', () => {
+  for (const ip of ['127.0.0.1', '::1', '::ffff:127.0.0.1', '169.254.169.254', '10.1.2.3',
+    '172.16.0.1', '192.168.1.1', 'fe80::1', 'fc00::1', '0.0.0.0', 'garbage']) {
+    assert.equal(isBlockedIp(ip), true, ip);
+  }
+});
+
+test('isBlockedIp allows public addresses', () => {
+  assert.equal(isBlockedIp('93.184.216.34'), false);
+  assert.equal(isBlockedIp('2606:4700::1111'), false);
+});
+
+test('safeFetch rejects bad schemes and credentials', async () => {
+  await assert.rejects(safeFetch('file:///etc/passwd'));
+  await assert.rejects(safeFetch('ftp://x'));
+  await assert.rejects(safeFetch('http://user:pw@example.com'));
+});
+
+test('safeFetch rejects IP literal and blocked DNS results', async () => {
+  await assert.rejects(safeFetch('http://127.0.0.1/'), /blocked/i);
+  await assert.rejects(safeFetch('http://[::1]/'), /blocked/i);
+  const lookup = ((_h: string, _o: unknown, cb: Function) => cb(null, '10.0.0.5', 4)) as any;
+  await assert.rejects(safeFetch('http://evil.test/', { lookup }), /blocked/i);
+});
+
+test('local server: success, size cap, redirect re-check', async () => {
+  let metaHits = 0;
+  const server = http.createServer((req, res) => {
+    if (req.url === '/ok') return void res.end('hello');
+    if (req.url === '/big') return void res.end(Buffer.alloc(5000));
+    if (req.url === '/redir') { res.writeHead(302, { location: 'http://169.254.169.254/' }); return void res.end(); }
+    if (req.url === '/rel') { res.writeHead(302, { location: '/ok' }); return void res.end(); }
+    if (req.url === '/loop') { res.writeHead(302, { location: '/loop' }); return void res.end(); }
+    metaHits++;
+    res.writeHead(404); res.end();
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  const lookup = ((_h: string, o: any, cb: Function) =>
+    o && o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4)) as any;
+  // test injection: allow loopback only; everything else keeps the real blocklist
+  const isBlocked = (ip: string) => ip !== '127.0.0.1' && isBlockedIp(ip);
+  const base = `http://good.test:${port}`;
+  try {
+    const r = await safeFetch(`${base}/ok`, { lookup, isBlocked });
+    assert.equal(r.body.toString(), 'hello');
+    assert.equal(r.finalUrl, `${base}/ok`);
+    assert.ok(!Number.isNaN(Date.parse(r.fetchedAt)));
+
+    assert.equal((await safeFetch(`${base}/rel`, { lookup, isBlocked })).body.toString(), 'hello');
+    await assert.rejects(safeFetch(`${base}/big`, { lookup, isBlocked, maxBytes: 1000 }), /size|large|exceed/i);
+    await assert.rejects(safeFetch(`${base}/redir`, { lookup, isBlocked }), /blocked/i);
+    await assert.rejects(safeFetch(`${base}/loop`, { lookup, isBlocked }), /redirect/i);
+    await assert.rejects(safeFetch(`${base}/missing`, { lookup, isBlocked }), /404/);
+    // default blocklist still blocks the loopback server
+    await assert.rejects(safeFetch(`${base}/ok`, { lookup }), /blocked/i);
+  } finally {
+    server.close();
+  }
+});
+
+test('isBlockedIp blocks IPv6 forms embedding IPv4', () => {
+  for (const ip of ['::127.0.0.1', '::ffff:0:7f00:1', '2002:7f00:1::']) {
+    assert.equal(isBlockedIp(ip), true, ip);
+  }
+});
+
+test('safeFetch rejects IPv6 literals embedding IPv4', async () => {
+  for (const u of ['http://[::127.0.0.1]/', 'http://[::ffff:0:7f00:1]/', 'http://[2002:7f00:1::]/']) {
+    await assert.rejects(safeFetch(u), /blocked address/i, u);
+  }
+});
+
+test('safeFetch enforces an overall deadline against slow-drip responses', async () => {
+  const srv = http.createServer((_q, res) => {
+    res.writeHead(200);
+    const t = setInterval(() => res.write('x'), 200);
+    res.on('close', () => clearInterval(t));
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const port = (srv.address() as AddressInfo).port;
+  const t0 = Date.now();
+  try {
+    await assert.rejects(safeFetch(`http://127.0.0.1:${port}/`, { timeoutMs: 500, isBlocked: () => false }), /timeout/);
+    assert.ok(Date.now() - t0 < 1500, `took ${Date.now() - t0}ms`);
+  } finally {
+    srv.closeAllConnections();
+    srv.close();
+  }
+});

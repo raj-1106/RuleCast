@@ -1,0 +1,33 @@
+{
+  "name": "perps-pmamm-spike",
+  "private": true,
+  "version": "0.0.0",
+  "scripts": {
+    "spike": "tsx scripts/spike.ts",
+    "dev": "next dev",
+    "build": "next build",
+    "test": "tsx --test \"test/**/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "verify-audit": "tsx scripts/verify-audit.ts",
+    "devnet-cycle": "tsx scripts/devnet-cycle.ts"
+  },
+  "dependencies": {
+    "@anchor-lang/core": "^1.2.2",
+    "@pm-amm/sdk": "^0.2.0",
+    "@solana/spl-token": "^0.4.15",
+    "@solana/web3.js": "^1.99.0",
+    "bs58": "^6.0.0",
+    "dotenv": "^18.0.10",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.3.0",
+    "tsx": "^4.23.15",
+    "typescript": "^5.9.3"
+  }
+}

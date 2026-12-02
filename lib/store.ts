@@ -1,0 +1,82 @@
+import fs from "node:fs";
+import path from "node:path";
+import { createHash } from "node:crypto";
+
+export type MarketRecord = {
+  marketId: number;
+  marketPda: string;
+  specHash: string;
+  name: string;
+  createSig: string;
+  status: "open" | "held" | "resolved";
+  verdict?: "YES" | "NO";
+  resolveSig?: string;
+  createdAt: string;
+};
+
+export function dataDir(): string {
+  return process.env.DATA_DIR ?? "data";
+}
+
+function hashPath(sub: string, hash: string): string {
+  if (!/^[0-9a-f]{64}$/.test(hash)) throw new Error("invalid hash");
+  return path.join(/*turbopackIgnore: true*/ dataDir(), sub, hash);
+}
+
+function write(file: string, body: string | Buffer) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, body);
+}
+
+function read(file: string): string | null {
+  try {
+    return fs.readFileSync(file, "utf8");
+  } catch (e: any) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
+export function saveSpec(hash: string, canonical: string): void {
+  write(`${hashPath("specs", hash)}.json`, canonical);
+}
+
+export function getSpec(hash: string): string | null {
+  return read(`${hashPath("specs", hash)}.json`);
+}
+
+const marketFile = (id: number) => path.join(dataDir(), "markets", `${Number(id)}.json`);
+
+export function saveMarket(r: MarketRecord): void {
+  write(marketFile(r.marketId), JSON.stringify(r));
+}
+
+export function getMarket(id: number): MarketRecord | null {
+  const s = read(marketFile(id));
+  return s ? JSON.parse(s) : null;
+}
+
+export function updateMarket(id: number, patch: Partial<MarketRecord>): MarketRecord {
+  const cur = getMarket(id);
+  if (!cur) throw new Error(`market ${id} not found`);
+  const next = { ...cur, ...patch, marketId: cur.marketId };
+  saveMarket(next);
+  return next;
+}
+
+export function listMarkets(): MarketRecord[] {
+  const dir = path.join(dataDir(), "markets");
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
+}
+
+export function findMarketBySpec(hash: string): MarketRecord | null {
+  hashPath("specs", hash);
+  return listMarkets().find((m) => m.specHash === hash) ?? null;
+}
+
+export function saveSnapshot(body: Buffer): string {
+  const hash = createHash("sha256").update(body).digest("hex");
+  write(hashPath("snapshots", hash), body);
+  return hash;
+}
