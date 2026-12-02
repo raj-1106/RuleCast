@@ -2,12 +2,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useAnchorWallet, useConnection, useWallet } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
-import { PublicKey } from "@solana/web3.js";
+import { PublicKey, type Connection } from "@solana/web3.js";
+import { getAssociatedTokenAddressSync } from "@solana/spl-token";
 import type { MarketAccount } from "@pm-amm/sdk";
 import { PROGRAM_ID, USDC_MINT, explorerTx } from "@/lib/constants";
 import { poolState, quote, type SwapDir } from "@/lib/quote";
 import type { MarketView } from "@/lib/types";
 import { ExtLink, short } from "./shared";
+import { usdcShortfall, withBlockhashRetry } from "@/lib/trade";
 
 type Q = { expectedOut: number; feeMicro: number; minOut: number; avgPrice: number };
 const PRESETS = [50, 100, 300];
@@ -23,6 +25,15 @@ export function mapError(e: any): string {
   if (/MarketNotResolved|0x1771|\b6001\b/.test(all)) return "This market is not resolved yet.";
   if (/insufficient lamports|insufficient funds|\b0x1\b|InsufficientBalance|0x1776|\b6006\b/i.test(all)) return "Not enough devnet SOL or mock USDC in this wallet.";
   return m.split("\n")[0];
+}
+
+async function usdcBalance(connection: Connection, owner: PublicKey): Promise<bigint> {
+  try {
+    const r = await connection.getTokenAccountBalance(getAssociatedTokenAddressSync(USDC_MINT, owner, true), "confirmed");
+    return BigInt(r.value.amount);
+  } catch {
+    return 0n; // no token account for the app's mock USDC
+  }
 }
 
 export default function TradePanel({ view, onTraded }: { view: MarketView; onTraded: () => void }) {
@@ -103,17 +114,24 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
     setDetail("");
     try {
       const { PmAmmClient, AnchorProvider } = await sdk();
-      const client = PmAmmClient.fromProvider(new AnchorProvider(connection, wallet, { commitment: "confirmed" }), PROGRAM_ID, USDC_MINT);
+      const client = PmAmmClient.fromProvider(new AnchorProvider(connection, wallet, { commitment: "confirmed", preflightCommitment: "confirmed" }), PROGRAM_ID, USDC_MINT);
       const pda = new PublicKey(record.marketPda);
       let sig: string, text: string;
       if (kind === "claim") {
         sig = await client.send.claimWinnings(pda);
         text = "Confirmed. Winnings claimed.";
       } else {
+        if (buy) {
+          const short = usdcShortfall(await usdcBalance(connection, wallet.publicKey), BigInt(micro));
+          if (short) {
+            setFail(short);
+            return;
+          }
+        }
         const m = await client.fetchMarket(pda);
         if (!m) throw new Error("market account not found");
         const qq = quote(poolState(m, Math.floor(Date.now() / 1000)), dir, micro, bps);
-        sig = await client.send.swap(pda, dir, micro, qq.minOut);
+        sig = await withBlockhashRetry(() => client.send.swap(pda, dir, micro, qq.minOut));
         text = `Confirmed. ${buy ? `Spent ${amount} USDC on ${outcome.toUpperCase()}` : `Sold ${amount} ${outcome.toUpperCase()}`}.`;
       }
       setDone({ sig, text });
@@ -122,7 +140,11 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
       onTraded();
     } catch (e: any) {
       setFail(/too small/.test(e?.message) ? "Amount too small." : mapError(e));
-      setDetail(String(e?.message ?? e));
+      let logs = "";
+      try {
+        logs = ((await e?.getLogs?.(connection)) ?? e?.logs ?? []).join("\n");
+      } catch {}
+      setDetail(String(e?.message ?? e) + (logs ? `\nLogs:\n${logs}` : ""));
     } finally {
       setBusy(false);
     }
