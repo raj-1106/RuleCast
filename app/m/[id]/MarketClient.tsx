@@ -1,0 +1,171 @@
+"use client";
+import Link from "next/link";
+import { useCallback, useEffect, useState } from "react";
+import { explorerTx } from "@/lib/constants";
+import { sha256Hex } from "@/lib/canonical";
+import type { MarketView } from "@/lib/types";
+import { ExtLink, StatusPill, short, splitName } from "@/components/shared";
+import StatsPanel from "@/components/StatsPanel";
+import TradePanel from "@/components/TradePanel";
+
+type Verify = { s: "idle" | "checking" | "err" } | { s: "ok" | "bad"; computed: string };
+
+function countdown(deadline: number, now: number) {
+  const d = deadline - now;
+  if (d <= 0) return "Deadline passed. Awaiting resolution.";
+  const days = Math.floor(d / 86400), h = Math.floor((d % 86400) / 3600), m = Math.floor((d % 3600) / 60), sec = d % 60;
+  return `Closes in ${days ? `${days}d ` : ""}${days || h ? `${h}h ` : ""}${m}m${d < 3600 ? ` ${sec}s` : ""}`;
+}
+
+export default function MarketClient({ marketId }: { marketId: number }) {
+  const [view, setView] = useState<MarketView | null>(null);
+  const [err, setErr] = useState("");
+  const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [statsKey, setStatsKey] = useState(0);
+  const [ver, setVer] = useState<Verify>({ s: "idle" });
+  const [copied, setCopied] = useState("");
+
+  const load = useCallback(() => {
+    setErr("");
+    fetch(`/api/markets/${marketId}`)
+      .then(async (r) => (r.ok ? setView(await r.json()) : setErr(r.status === 404 ? "Market not found." : "Couldn't load this market.")))
+      .catch(() => setErr("Couldn't load this market."));
+  }, [marketId]);
+  useEffect(load, [load]);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  if (err && !view)
+    return (
+      <div className="empty">
+        <h1>{err}</h1>
+        <p><Link href="/" className="btn btn--primary">Back to markets</Link> <button className="btn btn--secondary" onClick={load}>Retry</button></p>
+      </div>
+    );
+  if (!view)
+    return (
+      <div aria-busy="true">
+        <div className="skeleton" style={{ height: 64, marginBottom: 24 }} />
+        <div className="skeleton" style={{ height: 160 }} />
+      </div>
+    );
+
+  const { record, spec, chain, audit } = view;
+  const price = chain?.price ?? null;
+  const yes = price == null ? null : Math.round(price * 100);
+  const { title } = splitName(record.name);
+  const host = (() => {
+    try {
+      return new URL(spec.sourceUrl).hostname;
+    } catch {
+      return spec.sourceUrl;
+    }
+  })();
+  const verdictEntry = [...audit].reverse().find((e) => e.kind === "verdict");
+  const txEntry = [...audit].reverse().find((e) => e.kind === "tx" && e.txSig);
+
+  async function verify() {
+    setVer({ s: "checking" });
+    try {
+      const r = await fetch(`/specs/${record.specHash}.json`);
+      if (!r.ok) throw new Error();
+      const computed = await sha256Hex(await r.text());
+      setVer({ s: computed === record.specHash && record.name.endsWith(`|${record.specHash.slice(0, 12)}`) ? "ok" : "bad", computed });
+    } catch {
+      setVer({ s: "err" });
+    }
+  }
+
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      setCopied("Link copied");
+    } catch {
+      setCopied("Couldn't copy. Copy the address bar link instead.");
+    }
+    setTimeout(() => setCopied(""), 2000);
+  }
+
+  return (
+    <>
+      {!chain && (
+        <div className="alert alert--warn" role="alert">
+          <span className="alert__title">Couldn&apos;t read the chain.</span>
+          Prices and trade limits may be out of date. <button className="link-btn" onClick={load}>Retry</button>
+        </div>
+      )}
+      <div className="market-grid">
+        <header className="market-head">
+          <Link href="/" className="back-link">← Markets</Link>
+          <div><StatusPill status={record.status} verdict={record.verdict} /></div>
+          <h1>{spec.question || title}</h1>
+          <p className="muted" aria-live="off">
+            <time dateTime={new Date(spec.deadline * 1000).toISOString()}>{countdown(spec.deadline, now)}</time> ({new Date(spec.deadline * 1000).toLocaleString()}, your time)
+          </p>
+          <p className="muted mono">#{record.marketId} · {record.specHash.slice(0, 12)}</p>
+        </header>
+
+        <section className="prob" aria-label="Probability">
+          <div className="prob__num">{yes ?? "--"}{yes != null && <small>%</small>}</div>
+          <p className="prob__caption">{yes == null ? "Price unavailable right now." : "chance YES, implied by the pm-AMM price"}</p>
+          {yes != null && (
+            <>
+              <div className="prob__bar" role="img" aria-label={`YES ${yes} cents, NO ${100 - yes} cents`}><div className="prob__yes" style={{ width: `${yes}%` }} /></div>
+              <div className="prob__labels"><span>YES {price!.toFixed(2)} USDC</span><span>NO {(1 - price!).toFixed(2)} USDC</span></div>
+            </>
+          )}
+        </section>
+
+        <TradePanel view={view} onTraded={() => (load(), setStatsKey((k) => k + 1))} />
+
+        <section className="slip rules" aria-labelledby="rules-h">
+          <h2 id="rules-h">Rules</h2>
+          <div className="criteria criteria--yes"><b>Resolves YES if</b><p>{spec.resolvesYesIf}</p></div>
+          <div className="criteria criteria--no"><b>Resolves NO if</b><p>{spec.resolvesNoIf}</p></div>
+          <hr />
+          <dl>
+            <dt>Source</dt><dd><ExtLink href={spec.sourceUrl} title={spec.sourceUrl}>{host}</ExtLink></dd>
+            <dt>Spec</dt><dd><a href={`/specs/${record.specHash}.json`} target="_blank" rel="noopener noreferrer">/specs/{short(record.specHash, 6)}.json<span className="sr-only"> (opens in new tab)</span></a></dd>
+            <dt>Spec hash (sha256)</dt><dd><span className="hash">{record.specHash}</span></dd>
+          </dl>
+          <p style={{ marginTop: "var(--s-3)" }}>
+            <button className="btn btn--secondary" onClick={verify} disabled={ver.s === "checking"} aria-busy={ver.s === "checking"}>{ver.s === "checking" ? "Checking..." : "Verify spec hash"}</button>
+          </p>
+          <div className={`verify ${ver.s === "ok" ? "verify--ok" : ver.s === "bad" || ver.s === "err" ? "verify--bad" : ""}`} role="status">
+            {ver.s === "ok" && `✓ Match. The spec file hashes to ${short(ver.computed, 6)} (sha256), same as the hash in the market name.`}
+            {ver.s === "bad" && (<>✕ Mismatch. Do not trust this spec.<span className="hash">computed {ver.computed}</span><span className="hash">expected {record.specHash}</span></>)}
+            {ver.s === "err" && "✕ Couldn't fetch the spec file. Try again."}
+          </div>
+          <p className="muted">Runs in your browser: fetches the spec file, hashes it, compares to the hash in the market name.</p>
+        </section>
+
+        {record.status !== "open" && (
+          <section className={`slip resolution resolution--${record.verdict?.toLowerCase() ?? "held"}`} aria-labelledby="res-h">
+            <h2 id="res-h">Resolution</h2>
+            {record.status === "held" ? (
+              <p>Resolver returned HOLD / UNCLEAR. Market is held; no payout yet.</p>
+            ) : (
+              <p><StatusPill status="resolved" verdict={record.verdict} /></p>
+            )}
+            {verdictEntry?.quote && <blockquote>{verdictEntry.quote}<footer className="muted">{host}</footer></blockquote>}
+            <dl>
+              {verdictEntry && <><dt>Snapshot hash</dt><dd><span className="mono">{verdictEntry.snapshotHash}</span><div className="muted">Hash of the page text the resolver read.</div></dd></>}
+              {(record.resolveSig || txEntry?.txSig) && <><dt>Resolve tx</dt><dd><ExtLink href={explorerTx((record.resolveSig ?? txEntry!.txSig)!)}><span className="mono">{short((record.resolveSig ?? txEntry!.txSig)!, 6)}</span></ExtLink></dd></>}
+              {verdictEntry && <><dt>Audit entry</dt><dd><Link href={`/audit#${verdictEntry.entryHash}`}>View in audit log</Link> <span className="mono">{short(verdictEntry.entryHash, 6)}</span></dd></>}
+            </dl>
+            <p className="muted" style={{ marginTop: "var(--s-3)" }}>The resolver is centralized. You can check its decision in the audit log; see the note at the bottom of every page.</p>
+          </section>
+        )}
+
+        <StatsPanel marketId={marketId} refreshKey={statsKey} />
+
+        <div className="share">
+          <button className="btn btn--secondary" onClick={copy}>Copy link</button>
+          <span role="status" className="muted">{copied}</span>
+        </div>
+      </div>
+    </>
+  );
+}

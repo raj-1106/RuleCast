@@ -8,7 +8,7 @@ import { appendAudit } from "./audit";
 export type LlmVerdict = { verdict: "YES" | "NO" | "UNCLEAR"; quote: string; confidence: number };
 export type Decision = { action: "RESOLVE"; side: "yes" | "no" } | { action: "HOLD"; reason: string };
 
-const LlmVerdictSchema = z.object({
+export const LlmVerdictSchema = z.object({
   verdict: z.enum(["YES", "NO", "UNCLEAR"]),
   quote: z.string(),
   confidence: z.number().min(0).max(1),
@@ -150,7 +150,7 @@ async function resolveOpen(
   const snapshotHash = saveSnapshot(body);
   const text = snapshotText(body);
   const prompt = buildPrompt(spec, text);
-  const raw = await deps.llm.complete(prompt);
+  const raw = await deps.llm.complete(prompt, LlmVerdictSchema);
   const decision = decide(raw, text);
 
   const verdict = decision.action === "HOLD" ? "HOLD" : decision.side === "yes" ? "YES" : "NO";

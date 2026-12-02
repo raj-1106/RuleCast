@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { createHash } from "node:crypto";
-import { canonicalJson } from "./spec";
+import { canonicalJson, GENESIS } from "./canonical";
 import { dataDir } from "./store";
 
 export type AuditEntry = {
@@ -20,8 +20,6 @@ export type AuditEntry = {
   prevEntryHash: string;
   entryHash: string;
 };
-
-const GENESIS = "0".repeat(64);
 
 export function auditFile(): string {
   return path.join(/*turbopackIgnore: true*/ dataDir(), "audit.jsonl");
