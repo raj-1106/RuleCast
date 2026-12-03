@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MarketSpec, canonicalize, hashSpec, buildName } from "../lib/spec";
 
+process.env.ALLOWED_SOURCE_HOSTS = "example.com";
+
 const base = {
   question: "Will it rain?",
   resolvesYesIf: "Rain recorded",
@@ -67,4 +69,32 @@ test("lone surrogates are rejected in question and buildName", () => {
   assert.equal(MarketSpec.safeParse({ ...base, question: "abc\uDE00" }).success, false);
   assert.equal(MarketSpec.safeParse({ ...base, question: "ok \u{1F600}" }).success, true);
   assert.throws(() => buildName("abc\uD83D", "0".repeat(64)));
+});
+
+import { StoredSpec } from "../lib/spec";
+import { z } from "zod";
+
+test("MarketSpec enforces the source host allowlist (env read at call time)", () => {
+  const off = { ...base, sourceUrl: "https://evil.test/x" };
+  assert.equal(MarketSpec.safeParse(off).success, false);
+  const r = MarketSpec.safeParse(off);
+  assert.ok(!r.success && r.error.issues.some((i) => i.message === "source host not allowed"));
+  assert.ok(MarketSpec.safeParse(base).success);
+  process.env.ALLOWED_SOURCE_HOSTS = "evil.test";
+  try {
+    assert.ok(MarketSpec.safeParse(off).success);
+    assert.equal(MarketSpec.safeParse(base).success, false);
+  } finally {
+    process.env.ALLOWED_SOURCE_HOSTS = "example.com";
+  }
+});
+
+test("StoredSpec accepts any http(s) host, still rejects other protocols", () => {
+  assert.ok(StoredSpec.safeParse({ ...base, sourceUrl: "https://evil.test/x" }).success);
+  assert.equal(StoredSpec.safeParse({ ...base, sourceUrl: "ftp://example.com/x" }).success, false);
+});
+
+test("z.toJSONSchema works with the allowlist refine", () => {
+  const s = z.toJSONSchema(MarketSpec) as any;
+  assert.ok(s.properties.sourceUrl && s.properties.deadline);
 });

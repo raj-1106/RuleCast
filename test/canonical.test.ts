@@ -7,6 +7,8 @@ import { appendAudit, verifyChain } from "../lib/audit";
 import { verifyChainAsync, sha256Hex, canonicalJson, buildName, GENESIS } from "../lib/canonical";
 import { MarketSpec, canonicalize, hashSpec, buildName as specBuildName } from "../lib/spec";
 
+process.env.ALLOWED_SOURCE_HOSTS = "example.com";
+
 const base = {
   kind: "verdict" as const, marketId: 1, specHash: "a".repeat(64), sourceUrl: "https://example.com", snapshotHash: "b".repeat(64),
   fetchedAt: "2026-01-01T00:00:00Z", model: "mock", promptHash: "c".repeat(64), rawOutput: "{}", verdict: "YES" as const, txSig: null,

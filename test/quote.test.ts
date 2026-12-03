@@ -39,3 +39,29 @@ test("tiny or invalid amounts throw, minOut never 0", () => {
   assert.throws(() => quote(s, "usdcToYes", 1.5, 100), /amount too small/);
   for (const d of dirs) assert.ok(quote(s, d, 1_000_000, 5000).minOut >= 1);
 });
+
+// Real devnet spike: selling 1 YES at price ~0.5303 paid 0.473331 mUSDC (2% fee on the USDC leg).
+// Pool depth is not recorded; lEff 4.2e6 reproduces that price and payout.
+test("sell quote is a USDC amount (regression: spike 1 YES at ~0.53 -> ~0.4733 USDC)", () => {
+  const L = 4.2e6, z = 0.0760; // price = Phi(z) ~ 0.5303
+  const base = (u: number) => u * 0.5 * (1 + erf(u / Math.SQRT2)) + Math.exp(-u * u / 2) / Math.sqrt(2 * Math.PI);
+  const pool = { x: L * (base(z) - z), y: L * base(z), lEff: L, price: 0.5303 };
+  const r = quote(pool, "yesToUsdc", 1_000_000, 100);
+  assert.ok(Math.abs(r.expectedOut - 473_331) < 2_000, `expectedOut ${r.expectedOut}`);
+  assert.ok(r.minOut > 0 && r.minOut <= r.expectedOut && r.minOut >= r.expectedOut * 0.98);
+  assert.ok(Math.abs(r.feeMicro / (r.feeMicro + r.expectedOut) - 0.02) < 1e-4);
+  assert.ok(Math.abs(r.avgPrice - r.expectedOut / 1_000_000) < 1e-12);
+});
+
+test("sell: NO side is symmetric and USDC-sized", () => {
+  const sym = { x: 3e6, y: 3e6, lEff: 7.5e6, price: 0.5 };
+  const a = quote(sym, "yesToUsdc", 1_000_000, 100).expectedOut;
+  const b = quote(sym, "noToUsdc", 1_000_000, 100).expectedOut;
+  assert.ok(Math.abs(a - b) <= 1 && a < 1_000_000 && a > 400_000);
+});
+
+function erf(v: number) {
+  const t = 1 / (1 + 0.3275911 * Math.abs(v));
+  const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-v * v);
+  return v >= 0 ? y : -y;
+}

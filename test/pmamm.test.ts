@@ -45,3 +45,10 @@ test("assertDevnet only trusts the hostname", () => {
   assert.throws(() => assertDevnet("not a url devnet"));
   assertDevnet("https://api.devnet.solana.com");
 });
+
+test("assertDevnet requires exactly api.devnet.solana.com", () => {
+  assert.throws(() => assertDevnet("https://devnet.example.com"));
+  assert.throws(() => assertDevnet("http://localhost:8899"));
+  assert.throws(() => assertDevnet("https://evil.api.devnet.solana.com"));
+  assertDevnet("https://api.devnet.solana.com");
+});

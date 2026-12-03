@@ -6,6 +6,8 @@ import { buildName, canonicalJson, sha256Hex } from "@/lib/canonical";
 import type { MarketSpec } from "@/lib/types";
 
 const MIN_LEAD = 6 * 60;
+const TOKEN_KEY = "rulecast.adminToken";
+const ADMIN_ONLY = "Creating markets is admin-only during the hackathon. Viewing and trading markets stays public.";
 const FIELDS = ["question", "resolvesYesIf", "resolvesNoIf", "sourceUrl", "deadline"];
 const fid = (k: string) => `f-${k}`;
 const toLocal = (sec: number) => new Date(sec * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -34,6 +36,7 @@ export default function NewMarket() {
   const [err, setErr] = useState<Err | null>(null);
   const [creating, setCreating] = useState(false);
   const [preview, setPreview] = useState<{ hash: string; name: string } | null>(null);
+  const [token, setToken] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const errRef = useRef<HTMLDivElement>(null);
   const qRef = useRef<HTMLInputElement>(null);
@@ -66,6 +69,16 @@ export default function NewMarket() {
   }, [specKey]);
 
   useEffect(() => {
+    if (typeof window !== "undefined") setToken(sessionStorage.getItem(TOKEN_KEY) ?? "");
+  }, []);
+
+  function saveToken(v: string) {
+    setToken(v);
+    if (v) sessionStorage.setItem(TOKEN_KEY, v);
+    else sessionStorage.removeItem(TOKEN_KEY);
+  }
+
+  useEffect(() => {
     if (err) errRef.current?.focus();
   }, [err]);
 
@@ -76,6 +89,7 @@ export default function NewMarket() {
     try {
       const r = await fetch("/api/draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
       const j = await r.json().catch(() => ({}));
+      if (r.status === 429) return setErr({ title: "Too many drafts. Wait a minute and try again." });
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       const s = j.spec as MarketSpec;
       setQuestion(s.question);
@@ -101,13 +115,14 @@ export default function NewMarket() {
     setCreating(true);
     setErr(null);
     try {
-      const r = await fetch("/api/markets", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ spec }) });
+      const r = await fetch("/api/markets", { method: "POST", headers: { "content-type": "application/json", ...(token ? { authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify({ spec }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 201) {
         setMsg("Market created. Opening...");
         return router.push(`/m/${j.marketId}`);
       }
-      if (r.status === 400) setErr({ title: "Fix these fields", issues: (j.issues ?? []).map((i: any) => ({ field: String(i.path?.[0] ?? ""), message: i.message })) });
+      if (r.status === 401 || r.status === 503) setErr({ title: ADMIN_ONLY });
+      else if (r.status === 400) setErr({ title: "Fix these fields", issues: (j.issues ?? []).map((i: any) => ({ field: String(i.path?.[0] ?? ""), message: i.message })) });
       else if (r.status === 409) setErr({ title: "This spec already has a market.", detail: j.error, href: j.marketId ? `/m/${j.marketId}` : undefined });
       else setErr({ title: "Devnet didn't accept the transaction. Nothing was created.", detail: j.error ?? `HTTP ${r.status}`, retry: "create" });
     } catch (e: any) {
@@ -207,6 +222,16 @@ export default function NewMarket() {
           <button className="btn btn--primary btn--block" onClick={create} disabled={!spec || !preview || creating} aria-busy={creating}>
             {creating ? "Creating on devnet..." : "Create market on devnet"}
           </button>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>{ADMIN_ONLY}</p>
+          <details style={{ marginTop: "var(--s-2)" }}>
+            <summary>Admin token</summary>
+            <div className="field">
+              <label htmlFor="admin-token" className="sr-only">Admin token</label>
+              <input id="admin-token" className="input" type="password" autoComplete="off" value={token} onChange={(e) => saveToken(e.target.value)} />
+              <span className="field__hint">Kept in this tab&apos;s session only.</span>
+              {token && <button className="link-btn" onClick={() => saveToken("")}>Clear token</button>}
+            </div>
+          </details>
           <p className="muted" style={{ marginTop: "var(--s-3)" }}>Created by the RuleCast server wallet on devnet. You don&apos;t sign or pay to create a market.</p>
         </div>
       </div>

@@ -11,7 +11,7 @@ export { poolState, minOutput, type SwapDir, type PoolState };
 export function assertDevnet(rpc: string): void {
   let host = "";
   try { host = new URL(rpc).hostname; } catch {}
-  if (!host.includes("devnet")) throw new Error("refusing: RPC_URL must be devnet");
+  if (host !== "api.devnet.solana.com") throw new Error("refusing: RPC_URL must be devnet");
 }
 
 let client: PmAmmClient | undefined;

@@ -65,6 +65,36 @@ test('local server: success, size cap, redirect re-check', async () => {
   }
 });
 
+test('allowHost is checked on every redirect hop', async () => {
+  let bHits = 0;
+  const b = http.createServer((_req, res) => { bHits++; res.end('from-b'); });
+  await new Promise<void>((r) => b.listen(0, '127.0.0.1', r));
+  const bPort = (b.address() as AddressInfo).port;
+  const a = http.createServer((req, res) => {
+    if (req.url === '/ok') return void res.end('from-a');
+    res.writeHead(302, { location: `http://other.test:${bPort}/` }); res.end();
+  });
+  await new Promise<void>((r) => a.listen(0, '127.0.0.1', r));
+  const aPort = (a.address() as AddressInfo).port;
+  const lookup = ((_h: string, o: any, cb: Function) =>
+    o && o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4)) as any;
+  const isBlocked = (ip: string) => ip !== '127.0.0.1' && isBlockedIp(ip);
+  const base = { lookup, isBlocked };
+  try {
+    await assert.rejects(
+      safeFetch(`http://good.test:${aPort}/redir`, { ...base, allowHost: (u) => new URL(u).hostname === 'good.test' }),
+      /source host not allowed: other\.test/,
+    );
+    assert.equal(bHits, 0);
+    await assert.rejects(safeFetch(`http://nope.test:${aPort}/ok`, { ...base, allowHost: () => false }), /source host not allowed: nope\.test/);
+    const r = await safeFetch(`http://good.test:${aPort}/redir`, { ...base, allowHost: () => true });
+    assert.equal(r.body.toString(), 'from-b');
+    assert.equal((await safeFetch(`http://good.test:${aPort}/redir`, base)).body.toString(), 'from-b');
+  } finally {
+    a.close(); b.close();
+  }
+});
+
 test('isBlockedIp blocks IPv6 forms embedding IPv4', () => {
   for (const ip of ['::127.0.0.1', '::ffff:0:7f00:1', '2002:7f00:1::']) {
     assert.equal(isBlockedIp(ip), true, ip);
@@ -92,5 +122,11 @@ test('safeFetch enforces an overall deadline against slow-drip responses', async
   } finally {
     srv.closeAllConnections();
     srv.close();
+  }
+});
+
+test('isBlockedIp blocks 2001::/32, 64:ff9b:1::/48, NAT64 loopback and hex-mapped loopback', () => {
+  for (const ip of ['2001::1', '64:ff9b:1::1', '64:ff9b::7f00:1', '::ffff:7f00:1']) {
+    assert.equal(isBlockedIp(ip), true, ip);
   }
 });

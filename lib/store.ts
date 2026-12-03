@@ -11,6 +11,7 @@ export type MarketRecord = {
   status: "open" | "held" | "resolved";
   verdict?: "YES" | "NO";
   resolveSig?: string;
+  resolveAttempts?: number;
   createdAt: string;
 };
 

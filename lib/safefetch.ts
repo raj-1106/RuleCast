@@ -11,7 +11,7 @@ for (const [a, p] of [
 ] as const) blockList.addSubnet(a, p, 'ipv4');
 for (const [a, p] of [
   ['::', 96], ['::ffff:0:0:0', 96], ['2002::', 16], ['64:ff9b::', 96], ['100::', 64], ['2001:db8::', 32],
-  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8],
+  ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2001::', 32], ['64:ff9b:1::', 48],
 ] as const) blockList.addSubnet(a, p, 'ipv6');
 
 export function isBlockedIp(ip: string): boolean {
@@ -29,6 +29,8 @@ export interface SafeFetchOpts {
   maxRedirects?: number;
   /** Test injection only; defaults to isBlockedIp. */
   isBlocked?: (ip: string) => boolean;
+  /** Checked on the initial URL and every redirect target before it is fetched. */
+  allowHost?: (url: string) => boolean;
 }
 
 export async function safeFetch(
@@ -54,6 +56,7 @@ export async function safeFetch(
   for (let hop = 0; ; hop++) {
     if (current.protocol !== 'http:' && current.protocol !== 'https:') throw new Error(`unsupported protocol ${current.protocol}`);
     if (current.username || current.password) throw new Error('credentials in URL not allowed');
+    if (opts.allowHost && !opts.allowHost(current.toString())) throw new Error(`source host not allowed: ${current.hostname}`);
     const host = current.hostname.replace(/^\[|\]$/g, '');
     if (net.isIP(host) && isBlocked(host)) throw new Error(`blocked address ${host}`); // literals skip lookup
 

@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import type { LlmClient } from "./llm";
-import { MarketSpec } from "./spec";
+import { MarketSpec, StoredSpec } from "./spec";
+import { isAllowedSourceHost } from "./sources";
 import { getMarket, getSpec, saveSnapshot, updateMarket } from "./store";
 import { appendAudit } from "./audit";
 
@@ -105,6 +106,7 @@ export function decide(raw: string, text: string, minConfidence = 0.8): Decision
   if (v.confidence < minConfidence) return { action: "HOLD", reason: "low confidence" };
   const q = norm(v.quote);
   if (!q) return { action: "HOLD", reason: "empty quote" };
+  if (q.length < 20) return { action: "HOLD", reason: "quote too short" };
   if (!norm(text).includes(q)) return { action: "HOLD", reason: "quote not found in source" };
   return { action: "RESOLVE", side: v.verdict === "YES" ? "yes" : "no" };
 }
@@ -114,29 +116,42 @@ export type ResolverDeps = {
   llm: LlmClient;
   resolveOnChain: (marketPda: string, side: "yes" | "no") => Promise<string>;
   nowSec: () => number;
+  // Read after a failed send: the tx may have landed despite the error.
+  readState?: (marketPda: string) => Promise<{ resolved: boolean; winningSide: number }>;
   auditFile?: string;
 };
 
 export class ResolveError extends Error {
-  constructor(public code: "NOT_FOUND" | "NOT_OPEN" | "TOO_EARLY", msg: string) {
+  constructor(public code: "NOT_FOUND" | "NOT_OPEN" | "TOO_EARLY" | "ATTEMPTS_EXHAUSTED", msg: string) {
     super(msg);
   }
 }
 
-const inFlight = new Set<number>();
+// Market.winning_side encoding is UNVERIFIED: only BetVault.winning_side is documented in the IDL (1 = YES, 2 = NO).
+// Any other value is not trusted and the original send error is rethrown.
+const WINNING_SIDE: Record<number, "YES" | "NO"> = { 1: "YES", 2: "NO" };
 
-// fetchSource errors (e.g. SSRF block) propagate without an audit entry.
+const inFlight = new Set<number>();
+export const MAX_RESOLVE_ATTEMPTS = 3;
+
+// Open and held markets can be (re)resolved, at most MAX_RESOLVE_ATTEMPTS times in total; callers must be admin-gated.
+// The count lives in the market record. It is read and incremented with no await in between, so concurrent calls
+// in one process cannot exceed the cap. fetchSource errors (e.g. SSRF block) propagate without an audit entry.
 export async function resolveById(marketId: number, deps: ResolverDeps): Promise<{ decision: Decision; txSig: string | null }> {
   const m = getMarket(marketId);
   if (!m) throw new ResolveError("NOT_FOUND", `market ${marketId} not found`);
-  if (m.status !== "open") throw new ResolveError("NOT_OPEN", `market ${marketId} is ${m.status}`);
+  if (m.status === "resolved") throw new ResolveError("NOT_OPEN", `market ${marketId} is ${m.status}`);
+  if ((m.resolveAttempts ?? 0) >= MAX_RESOLVE_ATTEMPTS) {
+    throw new ResolveError("ATTEMPTS_EXHAUSTED", `market ${marketId} has used all ${MAX_RESOLVE_ATTEMPTS} resolve attempts`);
+  }
   const specJson = getSpec(m.specHash);
   if (!specJson) throw new Error(`spec ${m.specHash} missing`);
-  const spec = MarketSpec.parse(JSON.parse(specJson));
+  const spec = StoredSpec.parse(JSON.parse(specJson));
   if (deps.nowSec() < spec.deadline) throw new ResolveError("TOO_EARLY", `deadline ${spec.deadline} not reached`);
   if (inFlight.has(marketId)) throw new ResolveError("NOT_OPEN", "resolve already in progress");
   inFlight.add(marketId);
   try {
+    updateMarket(marketId, { resolveAttempts: (m.resolveAttempts ?? 0) + 1 });
     return await resolveOpen(marketId, m, spec, deps);
   } finally {
     inFlight.delete(marketId);
@@ -146,6 +161,15 @@ export async function resolveById(marketId: number, deps: ResolverDeps): Promise
 async function resolveOpen(
   marketId: number, m: NonNullable<ReturnType<typeof getMarket>>, spec: MarketSpec, deps: ResolverDeps,
 ): Promise<{ decision: Decision; txSig: string | null }> {
+  if (!isAllowedSourceHost(spec.sourceUrl)) {
+    const reason = "source host not allowed";
+    appendAudit({
+      kind: "verdict", marketId, specHash: m.specHash, sourceUrl: spec.sourceUrl, snapshotHash: "", fetchedAt: "", model: deps.llm.model,
+      promptHash: "", rawOutput: reason, verdict: "HOLD", txSig: null,
+    }, deps.auditFile);
+    updateMarket(marketId, { status: "held" });
+    return { decision: { action: "HOLD", reason }, txSig: null };
+  }
   const { body, fetchedAt } = await deps.fetchSource(spec.sourceUrl);
   const snapshotHash = saveSnapshot(body);
   const text = snapshotText(body);
@@ -170,7 +194,15 @@ async function resolveOpen(
     updateMarket(marketId, { status: "resolved", verdict: verdict as "YES" | "NO", resolveSig: txSig });
     return { decision, txSig };
   } catch (e: any) {
-    appendAudit({ ...entry, kind: "tx", txSig: null, error: String(e?.message ?? e).split("\n")[0] }, deps.auditFile);
-    throw e;
+    const error = String(e?.message ?? e).split("\n")[0];
+    const onChain = await deps.readState?.(m.marketPda).catch(() => null);
+    const onChainVerdict = onChain?.resolved ? WINNING_SIDE[onChain.winningSide] : undefined;
+    if (!onChainVerdict) {
+      appendAudit({ ...entry, kind: "tx", txSig: null, error }, deps.auditFile);
+      throw e;
+    }
+    appendAudit({ ...entry, verdict: onChainVerdict, kind: "tx", txSig: null, error }, deps.auditFile);
+    updateMarket(marketId, { status: "resolved", verdict: onChainVerdict });
+    return { decision: { action: "RESOLVE", side: onChainVerdict === "YES" ? "yes" : "no" }, txSig: null };
   }
 }

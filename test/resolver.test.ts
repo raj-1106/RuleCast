@@ -9,6 +9,7 @@ import { getMarket, saveMarket, saveSpec } from "../lib/store";
 import { readAudit, verifyChain } from "../lib/audit";
 import { ResolveError, decide, resolveById, snapshotText } from "../lib/resolver";
 
+process.env.ALLOWED_SOURCE_HOSTS = "example.com";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "perps-resolver-"));
 
 const DEADLINE = 1_000_000;
@@ -99,10 +100,83 @@ test("before deadline: TOO_EARLY, no fetch", async () => {
   assert.equal(s.fetches(), 0);
 });
 
-test("non-open market: NOT_OPEN; missing: NOT_FOUND", async () => {
+test("resolved market: NOT_OPEN, no fetch; missing: NOT_FOUND", async () => {
   const s = setup(out("YES"));
-  await assert.rejects(resolveById(seed("held"), s.deps), (e: any) => e instanceof ResolveError && e.code === "NOT_OPEN");
+  await assert.rejects(resolveById(seed("resolved"), s.deps), (e: any) => e instanceof ResolveError && e.code === "NOT_OPEN");
   await assert.rejects(resolveById(99999, s.deps), (e: any) => e instanceof ResolveError && e.code === "NOT_FOUND");
+  assert.equal(s.fetches(), 0);
+});
+
+const attemptsOf = (id: number) => getMarket(id)?.resolveAttempts;
+
+test("held market can be re-resolved; every attempt is audited and the chain verifies", async () => {
+  const id = seed();
+  let n = 0;
+  const s = setup(() => (++n === 1 ? out("UNCLEAR") : out("YES")));
+  assert.equal((await resolveById(id, s.deps)).decision.action, "HOLD");
+  assert.equal(getMarket(id)?.status, "held");
+  assert.equal(attemptsOf(id), 1);
+  const r = await resolveById(id, s.deps);
+  assert.deepEqual(r, { decision: { action: "RESOLVE", side: "yes" }, txSig: "SIG123" });
+  assert.equal(getMarket(id)?.status, "resolved");
+  assert.equal(attemptsOf(id), 2);
+  assert.deepEqual(readAudit(s.auditFile).map((e) => [e.kind, e.verdict]), [["verdict", "HOLD"], ["verdict", "YES"], ["tx", "YES"]]);
+  assert.deepEqual(verifyChain(fs.readFileSync(s.auditFile, "utf8").split("\n").filter(Boolean)), { ok: true });
+});
+
+test("retry of a held market still runs full decide(): fabricated quote HOLDs again", async () => {
+  const id = seed("held");
+  const s = setup(out("YES", "Totally made up sentence"));
+  assert.equal((await resolveById(id, s.deps)).decision.action, "HOLD");
+  assert.equal(s.calls.length, 0);
+  assert.equal(readAudit(s.auditFile).length, 1);
+  assert.equal(getMarket(id)?.status, "held");
+});
+
+test("a resolved market is never re-resolved, even with attempts left", async () => {
+  const id = seed();
+  const s = setup(out("YES"));
+  await resolveById(id, s.deps);
+  await assert.rejects(resolveById(id, s.deps), (e: any) => e instanceof ResolveError && e.code === "NOT_OPEN");
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.fetches(), 1);
+});
+
+test("cap: 3 attempts total, the 4th is ATTEMPTS_EXHAUSTED with no fetch or audit entry", async () => {
+  const id = seed();
+  const s = setup(out("UNCLEAR"));
+  for (let i = 0; i < 3; i++) assert.equal((await resolveById(id, s.deps)).decision.action, "HOLD");
+  await assert.rejects(resolveById(id, s.deps), (e: any) => e instanceof ResolveError && e.code === "ATTEMPTS_EXHAUSTED");
+  assert.equal(s.fetches(), 3);
+  assert.equal(readAudit(s.auditFile).length, 3);
+  assert.equal(attemptsOf(id), 3);
+});
+
+test("cap survives restart (persisted in the store, not memory)", async () => {
+  const id = seed("held");
+  const rec = getMarket(id)!;
+  saveMarket({ ...rec, resolveAttempts: 3 });
+  const s = setup(out("YES"));
+  await assert.rejects(resolveById(id, s.deps), (e: any) => e instanceof ResolveError && e.code === "ATTEMPTS_EXHAUSTED");
+  assert.equal(s.fetches(), 0);
+});
+
+test("cap holds under concurrent calls", async () => {
+  const id = seed();
+  const s = setup(out("UNCLEAR"));
+  let fetched = 0;
+  s.deps.fetchSource = async (u: string) => {
+    fetched++;
+    await new Promise((r) => setTimeout(r, 10));
+    return { body: Buffer.from(PAGE), finalUrl: u, fetchedAt: "t" };
+  };
+  const all: PromiseSettledResult<unknown>[] = [];
+  for (let wave = 0; wave < 5; wave++) all.push(...(await Promise.allSettled(Array.from({ length: 6 }, () => resolveById(id, s.deps)))));
+  all.push(...(await Promise.allSettled(Array.from({ length: 10 }, () => resolveById(id, s.deps)))));
+  assert.equal(fetched, 3);
+  assert.equal(attemptsOf(id), 3);
+  assert.equal(all.filter((r) => r.status === "fulfilled").length, 3);
+  assert.equal(readAudit(s.auditFile).length, 3);
 });
 
 test("prompt injection: source markers stripped", async () => {
@@ -130,29 +204,29 @@ test("on-chain failure: tx entry with error, stays open", async () => {
 });
 
 test("decide holds when quote appears only inside an attribute or comment", () => {
-  const raw = '{"verdict":"YES","quote":"SECRETWINNER","confidence":1}';
-  for (const html of ['<a title="x>SECRETWINNER">t</a>', "<!-- a > SECRETWINNER -->"]) {
+  const raw = '{"verdict":"YES","quote":"SECRETWINNER-QUOTE-TEXT","confidence":1}';
+  for (const html of ['<a title="x>SECRETWINNER-QUOTE-TEXT">t</a>', "<!-- a > SECRETWINNER-QUOTE-TEXT -->"]) {
     const d = decide(raw, snapshotText(Buffer.from(html)));
     assert.equal(d.action, "HOLD", html);
   }
 });
 
 test("decide holds when quote sits in an unterminated comment, tag, or script", () => {
-  const raw = '{"verdict":"YES","quote":"SECRETWINNER","confidence":1}';
-  for (const html of ["<!-- SECRETWINNER", '<a title="x>SECRETWINNER', "<script>SECRETWINNER", "<style>SECRETWINNER", "<p>x</p><b SECRETWINNER"]) {
+  const raw = '{"verdict":"YES","quote":"SECRETWINNER-QUOTE-TEXT","confidence":1}';
+  for (const html of ["<!-- SECRETWINNER-QUOTE-TEXT", '<a title="x>SECRETWINNER-QUOTE-TEXT', "<script>SECRETWINNER-QUOTE-TEXT", "<style>SECRETWINNER-QUOTE-TEXT", "<p>x</p><b SECRETWINNER-QUOTE-TEXT"]) {
     assert.equal(decide(raw, snapshotText(Buffer.from(html))).action, "HOLD", html);
   }
 });
 
 test("script close tag needs a name boundary", () => {
-  const raw = '{"verdict":"YES","quote":"SECRETWINNER","confidence":1}';
-  assert.equal(decide(raw, snapshotText(Buffer.from("<script>x</scriptfoo>SECRETWINNER"))).action, "HOLD");
-  assert.deepEqual(decide(raw, snapshotText(Buffer.from("<script>a</script>SECRETWINNER"))), { action: "RESOLVE", side: "yes" });
+  const raw = '{"verdict":"YES","quote":"SECRETWINNER-QUOTE-TEXT","confidence":1}';
+  assert.equal(decide(raw, snapshotText(Buffer.from("<script>x</scriptfoo>SECRETWINNER-QUOTE-TEXT"))).action, "HOLD");
+  assert.deepEqual(decide(raw, snapshotText(Buffer.from("<script>a</script>SECRETWINNER-QUOTE-TEXT"))), { action: "RESOLVE", side: "yes" });
 });
 
 test("snapshotText keeps visible text and literal '<'", () => {
-  const html = '<p class="a">The bill passed</p>';
-  const raw = '{"verdict":"YES","quote":"The bill passed","confidence":1}';
+  const html = '<p class="a">The bill passed the senate</p>';
+  const raw = '{"verdict":"YES","quote":"The bill passed the senate","confidence":1}';
   assert.deepEqual(decide(raw, snapshotText(Buffer.from(html))), { action: "RESOLVE", side: "yes" });
   assert.equal(snapshotText(Buffer.from("a < b")), "a < b");
   assert.equal(snapshotText(Buffer.from("x<script>1</SCRIPT >y<style>z</style>w<!--c-->v")), "x y w v");
@@ -193,4 +267,55 @@ test("concurrent resolveById: one proceeds, the other gets NOT_OPEN", async () =
   assert.deepEqual(res.map((r) => r.status).sort(), ["fulfilled", "rejected"]);
   const rej = res.find((r) => r.status === "rejected") as PromiseRejectedResult;
   assert.ok(rej.reason instanceof ResolveError && rej.reason.code === "NOT_OPEN");
+});
+
+function seedSpec(sourceUrl: string) {
+  const sp: MarketSpec = { ...spec, question: "Other?", sourceUrl };
+  const h = hashSpec(sp);
+  saveSpec(h, canonicalize(sp));
+  const marketId = nextId++;
+  saveMarket({ marketId, marketPda: `pda${marketId}`, specHash: h, name: "n", createSig: "s", status: "open", createdAt: "2026-01-01T00:00:00Z" });
+  return marketId;
+}
+
+test("decide: 19-char quote HOLDs, 20-char quote resolves", () => {
+  const q19 = "a".repeat(19), q20 = "a".repeat(20);
+  const raw = (q: string) => JSON.stringify({ verdict: "YES", quote: q, confidence: 1 });
+  assert.deepEqual(decide(raw(q19), q19), { action: "HOLD", reason: "quote too short" });
+  assert.deepEqual(decide(raw(q20), q20), { action: "RESOLVE", side: "yes" });
+  assert.deepEqual(decide(raw("  "), "x"), { action: "HOLD", reason: "empty quote" });
+});
+
+test("off-list source host: HOLD, audited, no fetch", async () => {
+  const id = seedSpec("https://evil.test/s");
+  const s = setup(out("YES"));
+  const r = await resolveById(id, s.deps);
+  assert.deepEqual(r, { decision: { action: "HOLD", reason: "source host not allowed" }, txSig: null });
+  assert.equal(s.fetches(), 0);
+  assert.equal(s.prompts.length, 0);
+  assert.equal(getMarket(id)?.status, "held");
+  const a = readAudit(s.auditFile);
+  assert.deepEqual(a.map((e) => [e.kind, e.verdict, e.sourceUrl]), [["verdict", "HOLD", "https://evil.test/s"]]);
+});
+
+test("send error but market already resolved on chain: record on-chain verdict", async () => {
+  const id = seed();
+  const s = setup(out("YES"), { fail: true });
+  const asked: string[] = [];
+  const r = await resolveById(id, { ...s.deps, readState: async (pda) => (asked.push(pda), { resolved: true, winningSide: 2 }) });
+  assert.deepEqual(r, { decision: { action: "RESOLVE", side: "no" }, txSig: null });
+  assert.deepEqual(asked, [`pda${id}`]);
+  const a = readAudit(s.auditFile);
+  assert.deepEqual(a.map((e) => [e.kind, e.verdict, e.txSig, e.error]), [["verdict", "YES", null, undefined], ["tx", "NO", null, "boom"]]);
+  assert.equal(getMarket(id)?.status, "resolved");
+  assert.equal(getMarket(id)?.verdict, "NO");
+});
+
+test("send error and not resolved on chain (or readState throws): rethrow, stays open", async () => {
+  for (const readState of [async () => ({ resolved: false, winningSide: 0 }), async () => { throw new Error("rpc down"); }]) {
+    const id = seed();
+    const s = setup(out("YES"), { fail: true });
+    await assert.rejects(resolveById(id, { ...s.deps, readState }), /boom/);
+    assert.equal(getMarket(id)?.status, "open");
+  }
 });
