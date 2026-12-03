@@ -1,98 +1,102 @@
-"use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import type { MarketRecord } from "@/lib/types";
-import { ExtLink, StatusPill, splitName } from "@/components/shared";
+import MarketRows from "@/components/MarketRows";
+import { ExtLink } from "@/components/shared";
 
-type Row = MarketRecord & { price: number | null };
-const order = { open: 0, held: 1, resolved: 2 };
+const steps = [
+  { t: "Paste a post", p: "Paste a tweet or article into RuleCast." },
+  { t: "Get a spec", p: "Gemini drafts a market spec: a question, the rules for YES and NO, a named source and a deadline. The spec is hashed into the market name. You can edit the draft before creating the market." },
+  { t: "Trade on pm-AMM", p: "The market is created on pm-AMM devnet. Anyone with a wallet can trade YES or NO from their own wallet." },
+  { t: "Resolve and claim", p: "After the deadline, the operator runs the resolver: an LLM reads the named source and must quote it word for word. If the quote isn't found in the source, the market is held instead of resolved. Every decision goes into a public, hash-chained audit log. Winners claim." },
+];
+
+const trust = [
+  { t: "The rules are fixed first", p: "The spec is hashed, and only the first 12 hex characters of the hash are in the market name. Change the rules and the hash no longer matches." },
+  { t: "The answer quotes its source", p: "The resolver works from the source named in the spec and returns a verbatim evidence quote." },
+  { t: "Every decision is logged", p: "Each decision goes into a public audit log. Entries are hash-chained, so editing or reordering an old entry breaks the chain." },
+  { t: "What this does not prove", p: "The resolver is centralized: one service decides each outcome. The log is tamper-evident, not trustless. It can show that history changed. It cannot show that the resolver judged correctly." },
+];
 
 const why = [
   { t: "Uniform LP losses", p: "pm-AMM is the AMM whose liquidity providers lose value at a uniform rate, whatever the price. Paradigm derived it for outcome tokens in November 2024." },
   { t: "Liquidity that withdraws over time", p: <>The dynamic form withdraws liquidity toward the deadline (<code className="mono">L_eff = L0·sqrt(T−t)</code>). On Predict, the withdrawn liquidity is released to LPs continuously.</> },
-  { t: "2% fee on the USDC leg", p: "The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator." },
-  { t: "YES↔NO swaps are free", p: "Swapping between YES and NO carries no fee." },
+  { t: "2% fee, free YES↔NO swaps", p: "The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator. Swapping between YES and NO carries no fee." },
 ];
 
 export default function Home() {
-  const [rows, setRows] = useState<Row[] | null>(null);
-  const [err, setErr] = useState(false);
-  const load = useCallback(() => {
-    setErr(false);
-    setRows(null);
-    fetch("/api/markets")
-      .then((r) => (r.ok ? r.json() : Promise.reject()))
-      .then((d: Row[]) => setRows(d.sort((a, b) => order[a.status] - order[b.status] || b.marketId - a.marketId)))
-      .catch(() => setErr(true));
-  }, []);
-  useEffect(load, [load]);
-
   return (
     <>
       <section className="hero">
         <div>
-          <p className="eyebrow">Prediction markets from any post</p>
-          <h1>Any tweet becomes a tradable market in one click.</h1>
-          <p>Paste a tweet or article. RuleCast drafts the rules, hashes them, and opens a market on Solana devnet.</p>
+          <p className="eyebrow">Prediction markets on Solana devnet</p>
+          <h1>Turn a tweet into a prediction market with rules you can check.</h1>
+          <p>Paste a tweet or article. Gemini drafts the question, the rules, a named source and a deadline. The market opens on Solana devnet and is resolved against that source, with a quoted evidence line the resolver must find in it.</p>
           <div className="hero__cta">
-            <Link href="/new" className="btn btn--primary">Create a market</Link>
-            <a href="#markets" className="btn btn--ghost">Browse markets</a>
+            <Link href="/markets" className="btn btn--primary">Browse markets</Link>
+            <Link href="/new" className="btn btn--secondary">Create a market</Link>
           </div>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Anyone can draft a spec. Creating the market on devnet is admin-only during the hackathon; viewing and trading stay public.</p>
         </div>
-        <div className="slip hero-slip" aria-hidden>
-          <p>Will X happen by Friday?</p>
-          <span className="mono muted">a3f9c10d2e44</span>
-          <div className="prob__bar"><div className="prob__yes" style={{ width: "62%" }} /></div>
-          <div className="prob__labels"><span>YES 62%</span><span>NO 38%</span></div>
+        <div className="slip hero-slip" aria-hidden="true">
+          <p className="eyebrow">Example layout, not a live market</p>
+          <dl className="ledger">
+            <div className="ledger__row"><dt>Question</dt><dd>[Will the claim happen by the date?]</dd></div>
+            <div className="ledger__row"><dt>YES if</dt><dd>[condition]</dd></div>
+            <div className="ledger__row"><dt>NO if</dt><dd>[condition]</dd></div>
+            <div className="ledger__row"><dt>Source</dt><dd>[a named page]</dd></div>
+            <div className="ledger__row"><dt>Deadline</dt><dd>[date and time]</dd></div>
+            <div className="ledger__row"><dt>Spec hash</dt><dd className="mono">[sha256 of the spec]</dd></div>
+          </dl>
         </div>
       </section>
 
-      <section id="markets" aria-labelledby="markets-h">
-        <h2 id="markets-h">Markets{rows ? ` (${rows.length})` : ""}</h2>
-        {err ? (
-          <div className="alert alert--error" role="alert">
-            <span className="alert__title">Couldn&apos;t load markets.</span>
-            The chain RPC may be rate-limited.
-            <div><button className="btn btn--secondary" onClick={load}>Try again</button></div>
-          </div>
-        ) : rows && rows.length === 0 ? (
-          <div className="slip empty">
-            <p><strong>No markets yet.</strong></p>
-            <p>Paste a tweet and open the first one.</p>
-            <Link href="/new" className="btn btn--primary">Create a market</Link>
-          </div>
-        ) : (
-          <ul className="market-list" aria-busy={!rows}>
-            {!rows && [0, 1, 2, 3].map((i) => <li key={i} className="market-row"><div className="skeleton" style={{ height: 40 }} /></li>)}
-            {rows?.map((m) => {
-              const { title, hash } = splitName(m.name);
-              return (
-                <li key={m.marketId} className="market-row">
-                  <div>
-                    <Link href={`/m/${m.marketId}`} className="market-row__title">{title}</Link>
-                    <div className="market-row__hash">sha {hash}</div>
-                  </div>
-                  <div className="market-row__meta">
-                    <StatusPill status={m.status} verdict={m.verdict} />
-                    <span className="market-row__price">{m.price == null ? <span className="muted">No price yet</span> : `YES ${Math.round(m.price * 100)}%`}</span>
-                  </div>
-                  <div className={`market-row__bar${m.price == null ? " market-row__bar--none" : ""}`} aria-hidden>
-                    {m.price != null && <span style={{ width: `${m.price * 100}%` }} />}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        )}
+      <section aria-labelledby="how-h" id="how">
+        <p className="eyebrow">How it works</p>
+        <h2 id="how-h">From post to payout in four steps</h2>
+        <ol className="why why--list why--4">
+          {steps.map((s, i) => (
+            <li key={s.t} className="why-item">
+              <span className="mono" aria-hidden>0{i + 1}</span>
+              <h3>{s.t}</h3>
+              <p>{s.p}</p>
+            </li>
+          ))}
+        </ol>
       </section>
 
-      <section aria-labelledby="why-h">
-        <p className="eyebrow">Under the hood</p>
-        <h2 id="why-h">Why pm-AMM</h2>
+      <section aria-labelledby="live-h" id="markets">
+        <div className="section-head">
+          <div>
+            <p className="eyebrow">Live on devnet</p>
+            <h2 id="live-h">Markets</h2>
+          </div>
+          <Link href="/markets">See all markets<span aria-hidden> →</span></Link>
+        </div>
+        <p className="section-lede">Prices are pm-AMM quotes in mock USDC. No real funds.</p>
+        <div className="preview"><MarketRows limit={3} compact /></div>
+      </section>
+
+      <section aria-labelledby="trust-h" id="trust">
+        <p className="eyebrow">Resolution</p>
+        <h2 id="trust-h">How you can check a resolution</h2>
         <div className="why">
+          {trust.map((w, i) => (
+            <div key={w.t} className={`why-item${i === 3 ? " why-item--limit" : ""}`}>
+              <span className="mono" aria-hidden>0{i + 1}</span>
+              <h3>{w.t}</h3>
+              <p>{w.p}</p>
+            </div>
+          ))}
+        </div>
+        <p className="section-cta"><Link href="/audit" className="btn btn--secondary">Open the audit log</Link></p>
+      </section>
+
+      <section aria-labelledby="pm-h" id="pm-amm">
+        <p className="eyebrow">Under the hood</p>
+        <h2 id="pm-h">Why pm-AMM</h2>
+        <div className="why why--3">
           {why.map((w, i) => (
             <div key={w.t} className="why-item">
-              <span className="mono">0{i + 1}</span>
+              <span className="mono" aria-hidden>0{i + 1}</span>
               <h3>{w.t}</h3>
               <p>{w.p}</p>
             </div>
@@ -104,12 +108,16 @@ export default function Home() {
         </p>
       </section>
 
-      <div className="note">
-        <p>
-          Need devnet mock USDC? Use the faucet in the <ExtLink href="https://pm-amm-devnet.vercel.app">pm-AMM devnet app</ExtLink>.
-        </p>
-        <p>Your wallet must be set to devnet and needs a little devnet SOL for network fees.</p>
-      </div>
+      <section aria-labelledby="limits-h" id="limits">
+        <h2 id="limits-h">Before you trade</h2>
+        <div className="note note--flush">
+          <p>This is a devnet build. Markets use mock USDC with no real value.</p>
+          <p>Get mock USDC from the faucet in the <ExtLink href="https://pm-amm-devnet.vercel.app">pm-AMM devnet app</ExtLink>.</p>
+          <p>Set your wallet to devnet. You need a little devnet SOL to pay network fees.</p>
+          <p>The resolver is centralized. See <Link href="/audit">the audit log</Link> for every decision it has made.</p>
+          <p className="muted">pm-AMM program on devnet: <ExtLink href="https://explorer.solana.com/address/GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y?cluster=devnet"><span className="mono">GV1FMGHRYBjQLaghE5fnGuYCuCcpdt3GD5xEX3TwN16y</span></ExtLink></p>
+        </div>
+      </section>
     </>
   );
 }

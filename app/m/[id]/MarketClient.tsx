@@ -41,7 +41,7 @@ export default function MarketClient({ marketId }: { marketId: number }) {
     return (
       <div className="empty">
         <h1>{err}</h1>
-        <p><Link href="/" className="btn btn--primary">Back to markets</Link> <button className="btn btn--secondary" onClick={load}>Retry</button></p>
+        <p><Link href="/markets" className="btn btn--primary">Back to markets</Link> <button className="btn btn--secondary" onClick={load}>Retry</button></p>
       </div>
     );
   if (!view)
@@ -98,7 +98,7 @@ export default function MarketClient({ marketId }: { marketId: number }) {
       )}
       <div className="market-grid">
         <header className="market-head">
-          <Link href="/" className="back-link">← Markets</Link>
+          <Link href="/markets" className="back-link">← Markets</Link>
           <div><StatusPill status={record.status} verdict={record.verdict} /></div>
           <h1>{spec.question || title}</h1>
           <p className="muted" aria-live="off">

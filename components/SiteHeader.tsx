@@ -9,7 +9,7 @@ const WalletMultiButton = dynamic(() => import("@solana/wallet-adapter-react-ui"
 });
 
 const links = [
-  { href: "/", label: "Markets" },
+  { href: "/markets", label: "Markets" },
   { href: "/new", label: "New market" },
   { href: "/audit", label: "Audit" },
 ];
@@ -24,7 +24,7 @@ export default function SiteHeader() {
         <ul className="site-nav">
           {links.map((l) => (
             <li key={l.href}>
-              <Link href={l.href} aria-current={(l.href === "/" ? path === "/" || path.startsWith("/m/") : path.startsWith(l.href)) ? "page" : undefined}>
+              <Link href={l.href} aria-current={(l.href === "/markets" ? path.startsWith("/markets") || path.startsWith("/m/") : path.startsWith(l.href)) ? "page" : undefined}>
                 {l.label}
               </Link>
             </li>
