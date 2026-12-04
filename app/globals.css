@@ -339,3 +339,20 @@ h2{font-size:var(--fs-lg);font-weight:700}
 @media (min-width: 480px) { .site-footer__nav{grid-template-columns:repeat(2,minmax(0,1fr))} }
 @media (min-width: 768px) { .site-footer__nav{grid-template-columns:repeat(3,minmax(0,1fr))} }
 @media (min-width: 1024px) { .site-footer__top{grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:var(--s-7)} }
+
+/* --- Stats, LiveNumbers, anchors, /new (public creation) --- */
+.verify-bar + section{margin-bottom:var(--s-6)}
+.section-head .stats__note{margin:0}
+.note ul{margin:0 0 var(--s-3);padding-left:var(--s-5)}
+.note ul.muted li{margin-bottom:var(--s-1)}
+.empty .btn{margin-top:var(--s-3)}
+
+/* --- Burner wallet panel (design-spec section 1) --- */
+.burner{border:1px dashed var(--line-strong);border-radius:var(--r);padding:var(--s-3);margin-bottom:var(--s-4);display:grid;gap:var(--s-2)}
+.burner__head{display:flex;justify-content:space-between;align-items:baseline;gap:var(--s-2);flex-wrap:wrap}
+.burner__head h3{font-size:var(--fs-sm);font-weight:700}
+.burner__risk{font-size:var(--fs-xs);color:var(--ink-2);margin:0}
+.burner__bal{display:grid;grid-template-columns:1fr 1fr;gap:var(--s-2)}
+.burner__actions{display:flex;flex-wrap:wrap;gap:0 var(--s-3);align-items:center}
+.burner__export summary{min-height:var(--tap);display:flex;align-items:center;cursor:pointer}
+@media (max-width: 399px) { .burner__bal{grid-template-columns:1fr} }

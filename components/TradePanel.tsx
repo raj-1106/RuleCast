@@ -1,6 +1,6 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
-import { useAnchorWallet, useConnection, useWallet } from "@solana/wallet-adapter-react";
+import { useConnection } from "@solana/wallet-adapter-react";
 import { useWalletModal } from "@solana/wallet-adapter-react-ui";
 import { PublicKey, type Connection } from "@solana/web3.js";
 import { getAssociatedTokenAddressSync } from "@solana/spl-token";
@@ -8,17 +8,21 @@ import type { MarketAccount } from "@pm-amm/sdk";
 import { PROGRAM_ID, USDC_MINT, explorerTx } from "@/lib/constants";
 import { poolState, quote, type SwapDir } from "@/lib/quote";
 import type { MarketView } from "@/lib/types";
-import { ExtLink, short } from "./shared";
-import { usdcShortfall, withBlockhashRetry } from "@/lib/trade";
+import { ExtLink, short, usdc } from "./shared";
+import BurnerPanel from "./BurnerPanel";
+import { useActiveSigner } from "./BurnerProvider";
+import { fundState } from "@/lib/burner";
+import { claimState, isUserRejection, usdcShortfall, winningSide, withBlockhashRetry } from "@/lib/trade";
 
 type Q = { expectedOut: number; feeMicro: number; minOut: number; avgPrice: number };
+const LOW_SOL = "This burner needs ~0.006 devnet SOL for fees; the faucet's SOL drip may be off. Connect a real wallet instead.";
 const PRESETS = [50, 100, 300];
 const fmt = (micro: number, dp = 2) => (micro / 1e6).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp });
 
 export function mapError(e: any): string {
   const m = String(e?.message ?? e);
   const all = `${m}\n${(e?.logs ?? []).join("\n")}`;
-  if (/reject|denied|declined|cancel/i.test(all) && !/Slippage/.test(all)) return "You rejected the request in your wallet.";
+  if (isUserRejection(e) && !/Slippage/.test(all)) return "You rejected the request in your wallet.";
   if (/SlippageExceeded|0x1777|\b6007\b/.test(all)) return "Price moved more than your slippage. Try again or raise slippage.";
   if (/MarketExpired|0x1772|\b6002\b/.test(all)) return "This market has passed its deadline; trading is closed.";
   if (/MarketAlreadyResolved|0x1770|\b6000\b/.test(all)) return "This market is already resolved; trading is closed.";
@@ -39,8 +43,10 @@ async function usdcBalance(connection: Connection, owner: PublicKey): Promise<bi
 export default function TradePanel({ view, onTraded }: { view: MarketView; onTraded: () => void }) {
   const { record, chain, spec } = view;
   const { connection } = useConnection();
-  const { connected } = useWallet();
-  const wallet = useAnchorWallet();
+  const { signer, kind, burner } = useActiveSigner();
+  const connected = !!signer;
+  const isBurner = kind === "burner";
+  const sendingLabel = isBurner ? "Sending..." : "Confirm in your wallet...";
   const { setVisible } = useWalletModal();
   const [side, setSide] = useState<"buy" | "sell">("buy");
   const [outcome, setOutcome] = useState<"yes" | "no">("yes");
@@ -53,6 +59,10 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
   const [done, setDone] = useState<{ sig: string; text: string } | null>(null);
   const [fail, setFail] = useState("");
   const [detail, setDetail] = useState("");
+  const [winMicro, setWinMicro] = useState<bigint | null | undefined>(undefined);
+  const [readFailed, setReadFailed] = useState(false);
+  const [cancelled, setCancelled] = useState(false);
+  const [reads, setReads] = useState(0);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const cache = useRef<{ m: MarketAccount; at: number } | null>(null);
 
@@ -68,6 +78,7 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
   const amountOk = /^\d*\.?\d{0,6}$/.test(amount) && parseFloat(amount) > 0;
   const micro = amountOk ? Math.round(parseFloat(amount) * 1e6) : 0;
   const resolved = record.status === "resolved" || !!chain?.resolved;
+  const lowSol = isBurner && burner.lamports !== null && fundState({ lamports: burner.lamports, usdcMicro: 0n }, 0n) === "low-sol";
   const endTs = chain?.endTs ?? spec.deadline;
   const closedWhy = resolved ? "" : record.status === "held" ? "Trading is paused while the resolver reviews evidence." : now >= endTs ? "The deadline has passed; trading is closed." : "";
 
@@ -84,6 +95,36 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
     cache.current = { m, at: Date.now() };
     return m;
   }
+
+  // Winning-side share balance for the connected wallet (missing token account = 0).
+  const owner = signer?.publicKey.toBase58();
+  useEffect(() => {
+    setWinMicro(undefined);
+    setReadFailed(false);
+    if (!resolved || !owner) return;
+    let live = true;
+    (async () => {
+      try {
+        const side = winningSide(record.verdict, chain?.winningSide);
+        if (!side) throw new Error("winning side unknown");
+        const m = await freshMarket(0);
+        const ata = getAssociatedTokenAddressSync(side === "YES" ? m.yesMint : m.noMint, new PublicKey(owner));
+        let bal: bigint | null = null;
+        try {
+          bal = BigInt((await connection.getTokenAccountBalance(ata, "confirmed")).value.amount);
+        } catch (e: any) {
+          if (!/could not find account|invalid param/i.test(String(e?.message ?? e))) throw e;
+        }
+        if (live) setWinMicro(bal);
+      } catch {
+        if (live) setReadFailed(true);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resolved, owner, record.marketPda, record.verdict, chain?.winningSide, reads]);
 
   // Live estimate (debounced; market account refreshed at most every 10 s).
   useEffect(() => {
@@ -107,22 +148,29 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
   }, [micro, dir, bps, bpsOk, closedWhy, resolved]);
 
   async function send(kind: "swap" | "claim") {
-    if (!wallet) return setVisible(true);
+    if (!signer) return setVisible(true);
     setBusy(true);
     setDone(null);
     setFail("");
     setDetail("");
+    setCancelled(false);
     try {
+      if (isBurner && fundState({ lamports: await connection.getBalance(signer.publicKey, "confirmed"), usdcMicro: 0n }, 0n) === "low-sol") {
+        setFail(LOW_SOL);
+        return;
+      }
       const { PmAmmClient, AnchorProvider } = await sdk();
-      const client = PmAmmClient.fromProvider(new AnchorProvider(connection, wallet, { commitment: "confirmed", preflightCommitment: "confirmed" }), PROGRAM_ID, USDC_MINT);
+      const client = PmAmmClient.fromProvider(new AnchorProvider(connection, signer, { commitment: "confirmed", preflightCommitment: "confirmed" }), PROGRAM_ID, USDC_MINT);
       const pda = new PublicKey(record.marketPda);
       let sig: string, text: string;
       if (kind === "claim") {
+        const paid = winMicro ?? null; // pre-claim balance; shares redeem 1:1
         sig = await client.send.claimWinnings(pda);
-        text = "Confirmed. Winnings claimed.";
+        text = paid ? `Winnings claimed: ${usdc(Number(paid))} mUSDC.` : "Confirmed. Winnings claimed.";
+        setReads((n) => n + 1);
       } else {
         if (buy) {
-          const short = usdcShortfall(await usdcBalance(connection, wallet.publicKey), BigInt(micro));
+          const short = usdcShortfall(await usdcBalance(connection, signer.publicKey), BigInt(micro));
           if (short) {
             setFail(short);
             return;
@@ -138,7 +186,9 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
       setAmount("");
       cache.current = null;
       onTraded();
+      if (isBurner) burner.refresh();
     } catch (e: any) {
+      if (isUserRejection(e) && !/Slippage/.test(String(e?.message))) return setCancelled(true);
       setFail(/too small/.test(e?.message) ? "Amount too small." : mapError(e));
       let logs = "";
       try {
@@ -152,12 +202,13 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
 
   const status = (
     <div className="tx-status" aria-live="polite">
-      {busy && <span>Confirm in your wallet...</span>}
+      {busy && <span>{sendingLabel}</span>}
       {done && (
         <div className="tx-status--ok">
           ✓ {done.text} <ExtLink href={explorerTx(done.sig)}>View on Solana Explorer</ExtLink> <span className="mono">{short(done.sig, 5)}</span>
         </div>
       )}
+      {cancelled && <div className="muted" role="status">Cancelled in your wallet.</div>}
       {fail && (
         <div className="tx-status--err" role="alert">
           ✕ {fail}
@@ -167,26 +218,49 @@ export default function TradePanel({ view, onTraded }: { view: MarketView; onTra
     </div>
   );
 
-  if (resolved)
+  if (resolved) {
+    const cs = claimState({ connected, winningMicro: winMicro, failed: readFailed });
+    const sideLabel = winningSide(record.verdict, chain?.winningSide);
     return (
       <section className="trade claim" id="trade" aria-labelledby="trade-h">
         <h2 id="trade-h">Claim winnings <small>Mock USDC, devnet</small></h2>
-        <p>{record.verdict ? `Resolved ${record.verdict}.` : "Resolved."} Winning shares redeem 1:1 for USDC. Wallets without winning shares will see an error.</p>
-        <button className="btn btn--primary btn--block" onClick={() => send("claim")} disabled={busy} aria-busy={busy}>
-          {!connected ? "Connect wallet to claim" : busy ? "Confirm in your wallet..." : "Claim winnings"}
-        </button>
+        <BurnerPanel allowCreate={false} />
+        <p>{sideLabel ? `Resolved ${sideLabel}.` : "Resolved."} Winning shares redeem 1:1 for USDC.</p>
+        {cs === "disconnected" && (
+          <>
+            <p>Connect a wallet to claim.</p>
+            <button className="btn btn--primary btn--block" onClick={() => setVisible(true)}>Connect wallet to claim</button>
+          </>
+        )}
+        {cs === "loading" && <p className="muted" role="status" aria-busy="true">Checking your position...</p>}
+        {(cs === "claimable" || cs === "unknown") && (
+          <>
+            {cs === "unknown" && <p className="muted">Couldn&apos;t check your position. Wallets without winning shares will see an error.</p>}
+            <button className="btn btn--primary btn--block" onClick={() => send("claim")} disabled={busy || lowSol} aria-busy={busy}>
+              {busy ? sendingLabel : lowSol ? "Needs devnet SOL" : cs === "claimable" ? `Claim ${usdc(Number(winMicro))} mUSDC` : "Claim winnings"}
+            </button>
+          </>
+        )}
+        {cs === "none" && (
+          <>
+            {!done && <p>You have no winning shares in this market.</p>}
+            <p className="muted">Already claimed? Claiming burns your shares, so a claimed wallet shows no shares.</p>
+          </>
+        )}
         {status}
       </section>
     );
+  }
 
-  const label = closedWhy ? "Trading closed" : !connected ? "Connect wallet to trade" : busy ? "Confirm in your wallet..." : !amountOk || !micro ? "Enter an amount" : !bpsOk ? "Enter a valid slippage" : qErr.startsWith("Amount") ? "Amount too small" : `${buy ? "Buy" : "Sell"} ${outcome.toUpperCase()} ${buy ? "for" : ""} ${amount} ${buy ? "USDC" : "shares"}`.replace(/\s+/g, " ");
-  const disabled = busy || !!closedWhy || (connected && (!micro || !bpsOk || !q));
+  const label = closedWhy ? "Trading closed" : !connected ? "Connect wallet to trade" : busy ? sendingLabel : lowSol ? "Needs devnet SOL" : !amountOk || !micro ? "Enter an amount" : !bpsOk ? "Enter a valid slippage" : qErr.startsWith("Amount") ? "Amount too small" : `${buy ? "Buy" : "Sell"} ${outcome.toUpperCase()} ${buy ? "for" : ""} ${amount} ${buy ? "USDC" : "shares"}`.replace(/\s+/g, " ");
+  const disabled = busy || !!closedWhy || lowSol || (connected && (!micro || !bpsOk || !q));
   const unit = buy ? outcome.toUpperCase() + " shares" : "USDC";
 
   return (
     <section className="trade" id="trade" aria-labelledby="trade-h">
       <h2 id="trade-h">Trade <small>Mock USDC, devnet</small></h2>
       {closedWhy && <p className="alert alert--warn" role="status">{closedWhy}</p>}
+      <BurnerPanel allowCreate={!closedWhy} />
       <div className="row">
         <fieldset className="seg" disabled={busy}>
           <legend className="sr-only">Action</legend>

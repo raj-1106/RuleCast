@@ -8,3 +8,6 @@ id.json
 data/
 .next/
 next-env.d.ts
+.scratch-test/
+.scratch-gemini/
+tsconfig.tsbuildinfo

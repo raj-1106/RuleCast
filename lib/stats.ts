@@ -7,6 +7,7 @@ import type { SwapDir } from "./quote";
 export type ParsedSwap = { sig: string; wallet: string; dir: SwapDir; usdcMicro: number; blockTime: number | null };
 export type MarketStats = {
   uniqueWallets: number;
+  wallets: string[]; // sorted, creator excluded
   trades: number;
   volumeMicro: number;
   feesMicro: number;
@@ -18,8 +19,10 @@ export type MarketStats = {
 
 export function aggregateStats(txs: ParsedSwap[], creator: string): Omit<MarketStats, "truncated" | "scanned" | "cachedAt"> {
   const volumeMicro = txs.reduce((a, t) => a + t.usdcMicro, 0);
+  const wallets = [...new Set(txs.map((t) => t.wallet).filter((w) => w !== creator))].sort();
   return {
-    uniqueWallets: new Set(txs.map((t) => t.wallet).filter((w) => w !== creator)).size,
+    uniqueWallets: wallets.length,
+    wallets,
     trades: txs.length,
     volumeMicro,
     feesMicro: Math.round(volumeMicro * 0.02), // approx: 2% of the wallet's USDC leg (SWAP_FEE_BPS)
@@ -34,7 +37,7 @@ export function parseSwapTx(tx: any, decode: Decode, usdcMint: PublicKey): Parse
   const msg = tx.transaction.message;
   const keys: PublicKey[] = msg.staticAccountKeys ?? msg.accountKeys;
   const ixs: any[] = msg.compiledInstructions ?? msg.instructions;
-  const wallet = keys[0].toBase58();
+  const wallet = keys[0].toBase58(); // keys[0] is the fee payer: the signer for both real and burner wallets
   let dir: SwapDir | null = null;
   for (const ix of ixs) {
     if (!keys[ix.programIdIndex].equals(PROGRAM_ID)) continue;
@@ -53,23 +56,31 @@ export function parseSwapTx(tx: any, decode: Decode, usdcMint: PublicKey): Parse
 const sigCache = new Map<string, ParsedSwap | null>();
 const pdaCache = new Map<string, { at: number; creator: string; stats: MarketStats }>();
 const inflight = new Map<string, Promise<MarketStats>>();
+export const capCache = (m: Map<unknown, unknown>, max = 5000) => void (m.size > max && m.clear());
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 async function scan(marketPda: string, creator: string): Promise<MarketStats> {
   const { connection, program } = getClient();
+  capCache(sigCache);
   const decode: Decode = (data) => (program.coder.instruction as any).decode(Buffer.from(data));
   const sigs = await connection.getSignaturesForAddress(new PublicKey(marketPda), { limit: 100 });
   const ok = sigs.filter((s) => s.err == null).map((s) => s.signature);
+  const local = new Map<string, ParsedSwap | null>(); // sigCache may be cleared by another scan mid-flight
+  for (const s of ok) if (sigCache.has(s)) local.set(s, sigCache.get(s) ?? null);
   for (let i = 0; i < ok.length; i += 5) {
     if (i) await sleep(300);
     await Promise.all(
-      ok.slice(i, i + 5).filter((s) => !sigCache.has(s)).map(async (s) => {
+      ok.slice(i, i + 5).filter((s) => !local.has(s)).map(async (s) => {
         const tx = await connection.getTransaction(s, { maxSupportedTransactionVersion: 0, commitment: "confirmed" });
-        if (tx) sigCache.set(s, parseSwapTx(tx, decode, USDC_MINT));
+        if (tx) {
+          const p = parseSwapTx(tx, decode, USDC_MINT);
+          local.set(s, p);
+          sigCache.set(s, p);
+        }
       }),
     );
   }
-  const parsed = ok.map((s) => sigCache.get(s)).filter((p): p is ParsedSwap => !!p);
+  const parsed = ok.map((s) => local.get(s)).filter((p): p is ParsedSwap => !!p);
   return { ...aggregateStats(parsed, creator), truncated: sigs.length === 100, scanned: ok.length, cachedAt: Date.now() };
 }
 

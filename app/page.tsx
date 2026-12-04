@@ -1,11 +1,12 @@
 import Link from "next/link";
 import MarketRows from "@/components/MarketRows";
+import LiveNumbers from "@/components/LiveNumbers";
 import { ExtLink } from "@/components/shared";
 
 const steps = [
   { t: "Paste a post", p: "Paste a tweet or article into RuleCast." },
   { t: "Get a spec", p: "Gemini drafts a market spec: a question, the rules for YES and NO, a named source and a deadline. The spec is hashed into the market name. You can edit the draft before creating the market." },
-  { t: "Trade on pm-AMM", p: "The market is created on pm-AMM devnet. Anyone with a wallet can trade YES or NO from their own wallet." },
+  { t: "Trade on pm-AMM", p: "The market is created on pm-AMM devnet. Anyone can trade YES or NO, with a one-tap devnet burner wallet or by connecting their own." },
   { t: "Resolve and claim", p: "After the deadline, the operator runs the resolver: an LLM reads the named source and must quote it word for word. If the quote isn't found in the source, the market is held instead of resolved. Every decision goes into a public, hash-chained audit log. Winners claim." },
 ];
 
@@ -17,8 +18,8 @@ const trust = [
 ];
 
 const why = [
-  { t: "Uniform LP losses", p: "pm-AMM is the AMM whose liquidity providers lose value at a uniform rate, whatever the price. Paradigm derived it for outcome tokens in November 2024." },
-  { t: "Liquidity that withdraws over time", p: <>The dynamic form withdraws liquidity toward the deadline (<code className="mono">L_eff = L0·sqrt(T−t)</code>). On Predict, the withdrawn liquidity is released to LPs continuously.</> },
+  { t: "Trade against the pool", p: "Markets are created on-chain through the pm-AMM SDK. You swap YES or NO against the pool, and winners claim after resolution." },
+  { t: "Quotes scale with time left", p: <>Our quotes in the browser scale liquidity with the time left to the deadline (<code className="mono">lib/quote.ts</code>). Your minimum output is computed from that quote and checked on-chain as slippage.</> },
   { t: "2% fee, free YES↔NO swaps", p: "The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator. Swapping between YES and NO carries no fee." },
 ];
 
@@ -34,7 +35,7 @@ export default function Home() {
             <Link href="/markets" className="btn btn--primary">Browse markets</Link>
             <Link href="/new" className="btn btn--secondary">Create a market</Link>
           </div>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Anyone can draft a spec. Creating the market on devnet is admin-only during the hackathon; viewing and trading stay public.</p>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Anyone can create a market on devnet, within daily caps. Viewing and trading stay public.</p>
         </div>
         <div className="slip hero-slip" aria-hidden="true">
           <p className="eyebrow">Example layout, not a live market</p>
@@ -48,6 +49,8 @@ export default function Home() {
           </dl>
         </div>
       </section>
+
+      <LiveNumbers />
 
       <section aria-labelledby="how-h" id="how">
         <p className="eyebrow">How it works</p>
@@ -103,8 +106,8 @@ export default function Home() {
           ))}
         </div>
         <p className="muted" style={{ marginTop: "var(--s-4)" }}>
-          Source: <ExtLink href="https://predict-pm-amm.dev/">Predict, a pm-AMM for prediction markets on Solana</ExtLink>, based on Moallemi &amp; Robinson,{" "}
-          <ExtLink href="https://www.paradigm.xyz/writing/pm-amm">pm-AMM (Paradigm, Nov 2024)</ExtLink>.
+          Based on Moallemi &amp; Robinson, <ExtLink href="https://www.paradigm.xyz/writing/pm-amm">pm-AMM (Paradigm, Nov 2024)</ExtLink>. See also{" "}
+          <ExtLink href="https://predict-pm-amm.dev/">Predict, a pm-AMM for prediction markets on Solana</ExtLink>.
         </p>
       </section>
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isBlockhashError, usdcShortfall, withBlockhashRetry, FAUCET_URL } from "../lib/trade";
+import { isBlockhashError, usdcShortfall, withBlockhashRetry, FAUCET_URL, claimState, winningSide, isUserRejection } from "../lib/trade";
 
 test("isBlockhashError matches simulation and plain messages", () => {
   assert.ok(isBlockhashError(new Error("Simulation failed. Message: Transaction simulation failed: Blockhash not found. Logs: [].")));
@@ -32,4 +32,48 @@ test("withBlockhashRetry retries once on blockhash error only", async () => {
   n = 0;
   await assert.rejects(withBlockhashRetry(async () => { n++; throw new Error("0x1777"); }), /1777/);
   assert.equal(n, 1);
+});
+
+test("claimState covers every branch", () => {
+  const c = (connected: boolean, winningMicro: bigint | null | undefined, failed = false) => claimState({ connected, winningMicro, failed });
+  assert.equal(c(false, 5n), "disconnected");
+  assert.equal(c(false, undefined, true), "disconnected");
+  assert.equal(c(true, 5n, true), "unknown");
+  assert.equal(c(true, undefined), "loading");
+  assert.equal(c(true, 0n), "none");
+  assert.equal(c(true, null), "none");
+  assert.equal(c(true, 1n), "claimable");
+});
+
+test("winningSide prefers the verdict, falls back to chain 1/2, else null", () => {
+  assert.equal(winningSide("YES", 2), "YES");
+  assert.equal(winningSide("NO", 1), "NO");
+  assert.equal(winningSide(null, 1), "YES");
+  assert.equal(winningSide(undefined, 2), "NO");
+  assert.equal(winningSide(null, 0), null);
+  assert.equal(winningSide(null, 3), null);
+  assert.equal(winningSide(undefined, undefined), null);
+});
+
+test("isUserRejection checks the message only, not logs", () => {
+  assert.ok(isUserRejection(new Error("User rejected the request.")));
+  assert.ok(isUserRejection({ message: "Transaction cancelled by user" }));
+  assert.ok(!isUserRejection({ message: "Simulation failed", logs: ["Program log: cancel order denied"] }));
+  assert.ok(!isUserRejection(new Error("custom program error: 0x1771")));
+  assert.ok(!isUserRejection(undefined));
+});
+
+test("isUserRejection does not treat RPC or node errors as cancellation", () => {
+  assert.ok(!isUserRejection(new Error("403 access denied by RPC")));
+  assert.ok(!isUserRejection(new Error("Node rejected transaction")));
+  assert.ok(isUserRejection(new Error("User rejected the request.")));
+  assert.ok(isUserRejection({ message: "Transaction cancelled by user" }));
+  assert.ok(isUserRejection({ message: "Request declined" }));
+});
+
+test("isUserRejection never throws", () => {
+  assert.equal(isUserRejection(Object.create(null)), false);
+  assert.equal(isUserRejection({ message: Object.create(null) }), false);
+  assert.equal(isUserRejection(null), false);
+  assert.equal(isUserRejection(Symbol("x")), false);
 });

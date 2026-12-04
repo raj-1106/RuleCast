@@ -107,7 +107,15 @@ test("resolved market: NOT_OPEN, no fetch; missing: NOT_FOUND", async () => {
   assert.equal(s.fetches(), 0);
 });
 
-const attemptsOf = (id: number) => getMarket(id)?.resolveAttempts;
+test("resolver prompt carries the injected fetchedAt", async () => {
+  const id = seed();
+  const s = setup(out("YES"));
+  s.deps.fetchSource = async (u: string) => ({ body: Buffer.from(PAGE), finalUrl: u, fetchedAt: "2026-03-04T05:06:07Z" });
+  await resolveById(id, s.deps);
+  assert.ok(s.prompts[0].includes("Source fetched at: 2026-03-04T05:06:07Z"));
+});
+
+const attemptsOf =(id: number) => getMarket(id)?.resolveAttempts;
 
 test("held market can be re-resolved; every attempt is audited and the chain verifies", async () => {
   const id = seed();

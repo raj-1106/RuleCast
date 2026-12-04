@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { GENESIS, verifyChainAsync } from "@/lib/canonical";
 import { explorerTx } from "@/lib/constants";
+import type { AnchorRecord } from "@/lib/anchor";
 import { ExtLink, short } from "@/components/shared";
 
 type Entry = {
@@ -38,6 +39,7 @@ export default function Audit() {
   const [entries, setEntries] = useState<Entry[] | null>(null);
   const [loadErr, setLoadErr] = useState(false);
   const [shown, setShown] = useState(PAGE);
+  const [anchors, setAnchors] = useState<AnchorRecord[]>([]);
   const [res, setRes] = useState<Result>({ state: "idle" });
 
   const load = useCallback(() => {
@@ -49,6 +51,12 @@ export default function Audit() {
       .catch(() => setLoadErr(true));
   }, []);
   useEffect(load, [load]);
+  useEffect(() => {
+    fetch("/api/audit/anchors")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d: { anchors: AnchorRecord[] }) => setAnchors([...d.anchors].sort((a, b) => b.at.localeCompare(a.at))))
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     if (entries && location.hash) document.getElementById(decodeURIComponent(location.hash.slice(1)))?.scrollIntoView();
   }, [entries]);
@@ -92,6 +100,24 @@ export default function Audit() {
           Checks, in your browser, that each entry&apos;s hash matches its content and links to the previous one. It proves the log was not edited after the fact relative to its own hashes (and to any copy you saved earlier); it does not prove the resolver&apos;s verdict was correct.
         </p>
       </div>
+
+      {anchors.length > 0 && (
+        <section aria-labelledby="anch-h">
+          <h2 id="anch-h">Anchored heads</h2>
+          <p className="muted">Audit head hashes written to Solana in a memo transaction.</p>
+          <ul className="trades">
+            {anchors.map((a) => (
+              <li key={a.signature} className="trade-row">
+                <span><Hash h={a.headHash} /></span>
+                <span>{a.entryCount} entries</span>
+                <time dateTime={a.at}>{new Date(a.at).toLocaleString()}</time>
+                <Link href={`/m/${a.marketId}`}>Market #{a.marketId}</Link>
+                <ExtLink href={explorerTx(a.signature)}>View transaction</ExtLink>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {loadErr ? (
         <div className="alert alert--error" role="alert">

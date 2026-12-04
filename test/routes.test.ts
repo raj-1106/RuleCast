@@ -19,8 +19,13 @@ const post = (body: unknown, headers: Record<string, string> = {}) =>
   new Request("http://x/", { method: "POST", headers: { "content-type": "application/json", ...headers }, body: JSON.stringify(body) });
 const ctx = (id: string) => ({ params: Promise.resolve({ id }) });
 
-test("markets POST without auth is 401", async () => {
-  assert.equal((await marketsPost(post({ spec: {} }))).status, 401);
+test("markets POST without auth is 401 when public creation is disabled", async () => {
+  process.env.PUBLIC_CREATION = "0";
+  try {
+    assert.equal((await marketsPost(post({ spec: {} }))).status, 401);
+  } finally {
+    delete process.env.PUBLIC_CREATION;
+  }
 });
 
 test("markets POST with auth and invalid spec is 400 before any chain call", async () => {

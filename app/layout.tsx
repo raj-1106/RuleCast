@@ -40,6 +40,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                     <li><Link href="/markets">Markets</Link></li>
                     <li><Link href="/new">Create a market</Link></li>
                     <li><Link href="/audit">Audit log</Link></li>
+                    <li><Link href="/stats">Stats</Link></li>
                   </ul>
                 </div>
                 <div className="site-footer__group">

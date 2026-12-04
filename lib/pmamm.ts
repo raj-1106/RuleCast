@@ -1,6 +1,7 @@
 import "dotenv/config";
 import bs58 from "bs58";
 import { Connection, Keypair, PublicKey } from "@solana/web3.js";
+import { TokenAccountNotFoundError, getAccount, getAssociatedTokenAddressSync } from "@solana/spl-token";
 import { AnchorProvider, Wallet } from "@anchor-lang/core";
 import { PmAmmClient, type MarketAccount } from "@pm-amm/sdk";
 import { PROGRAM_ID, USDC_MINT, DEVNET_RPC } from "./constants";
@@ -35,6 +36,20 @@ export async function createMarket(
   const durationSecs = deadline - nowSec;
   if (durationSecs < 330) throw new Error(`deadline must be at least 330s ahead (got ${durationSecs}s)`);
   return getClient().send.createMarket({ name, durationSecs, initialPriceBps: 5000, depositUsdc: 50 });
+}
+
+// Server wallet SOL plus its USDC_MINT ATA balance (0 if the ATA does not exist).
+export async function serverFunds(): Promise<{ lamports: number; usdcMicro: bigint }> {
+  const c = getClient();
+  const owner = c.walletPubkey();
+  const lamports = await c.connection.getBalance(owner);
+  const usdcMicro = await getAccount(c.connection, getAssociatedTokenAddressSync(USDC_MINT, owner))
+    .then((a) => a.amount)
+    .catch((e) => {
+      if (e instanceof TokenAccountNotFoundError) return 0n;
+      throw e;
+    });
+  return { lamports, usdcMicro };
 }
 
 async function fetchMarket(marketPda: string): Promise<MarketAccount> {

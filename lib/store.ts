@@ -13,6 +13,7 @@ export type MarketRecord = {
   resolveSig?: string;
   resolveAttempts?: number;
   createdAt: string;
+  createdBy?: "admin" | "public"; // absent = legacy admin
 };
 
 export function dataDir(): string {
@@ -68,7 +69,17 @@ export function updateMarket(id: number, patch: Partial<MarketRecord>): MarketRe
 export function listMarkets(): MarketRecord[] {
   const dir = path.join(dataDir(), "markets");
   if (!fs.existsSync(dir)) return [];
-  return fs.readdirSync(dir).filter((f) => f.endsWith(".json")).map((f) => JSON.parse(fs.readFileSync(path.join(dir, f), "utf8")));
+  const out: MarketRecord[] = [];
+  for (const f of fs.readdirSync(dir).filter((f) => f.endsWith(".json"))) {
+    try {
+      const r = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+      if (typeof r?.marketId !== "number" || typeof r.marketPda !== "string" || typeof r.specHash !== "string") throw new Error("invalid record");
+      out.push(r);
+    } catch {
+      console.warn(`skipping unreadable market file ${f}`);
+    }
+  }
+  return out;
 }
 
 export function findMarketBySpec(hash: string): MarketRecord | null {

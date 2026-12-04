@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { PublicKey } from "@solana/web3.js";
-import { aggregateStats, parseSwapTx, type ParsedSwap } from "../lib/stats";
+import { aggregateStats, capCache, parseSwapTx, type ParsedSwap } from "../lib/stats";
 import { PROGRAM_ID, USDC_MINT } from "../lib/constants";
 
 const sw = (sig: string, wallet: string, usdcMicro: number, blockTime: number | null, dir: ParsedSwap["dir"] = "usdcToYes"): ParsedSwap => ({ sig, wallet, dir, usdcMicro, blockTime });
@@ -10,6 +10,7 @@ test("aggregateStats excludes creator from uniqueWallets, dedups, sums", () => {
   const txs = [sw("a", "C", 1_000_000, 10), sw("b", "W1", 2_000_000, 20), sw("c", "W1", 500_000, 30, "yesToUsdc"), sw("d", "W2", 100_000, 40)];
   const s = aggregateStats(txs, "C");
   assert.equal(s.uniqueWallets, 2);
+  assert.deepEqual(s.wallets, ["W1", "W2"]);
   assert.equal(s.trades, 4);
   assert.equal(s.volumeMicro, 3_600_000);
   assert.equal(s.feesMicro, 72_000);
@@ -21,7 +22,7 @@ test("recent is newest 10 by blockTime, nulls last", () => {
   const s = aggregateStats(txs, "C");
   assert.equal(s.recent.length, 10);
   assert.deepEqual(s.recent.map((r) => r.blockTime), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
-  assert.deepEqual(aggregateStats([], "C"), { uniqueWallets: 0, trades: 0, volumeMicro: 0, feesMicro: 0, recent: [] });
+  assert.deepEqual(aggregateStats([], "C"), { uniqueWallets: 0, wallets: [], trades: 0, volumeMicro: 0, feesMicro: 0, recent: [] });
 });
 
 const payer = PublicKey.unique();
@@ -59,4 +60,14 @@ test("parseSwapTx skips failed, non-swap, other-program, and zero-delta", () => 
   assert.equal(parseSwapTx(tx({ first: 3, pre, post }), decode, USDC_MINT), null);
   assert.equal(parseSwapTx(tx({ first: 1, pre, post, program: PublicKey.unique() }), decode, USDC_MINT), null);
   assert.equal(parseSwapTx(tx({ first: 1, pre, post: pre }), decode, USDC_MINT), null);
+});
+
+test("capCache clears a map only once it exceeds the max", () => {
+  const m = new Map<string, number>();
+  for (let i = 0; i < 5000; i++) m.set(String(i), i);
+  capCache(m);
+  assert.equal(m.size, 5000);
+  m.set("x", 1);
+  capCache(m);
+  assert.equal(m.size, 0);
 });

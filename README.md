@@ -11,16 +11,30 @@ The live instance runs on Solana devnet with mock USDC. There is no real value.
 1. Paste a tweet or article.
 2. Gemini drafts a spec: a question, YES and NO rules, a source URL and a deadline. The source must be on a host allowlist. Defaults: github.com, raw.githubusercontent.com, gist.githubusercontent.com, api.coingecko.com, hermes.pyth.network, apnews.com, bbc.com, bbc.co.uk, coindesk.com, theblock.co. Set your own with `ALLOWED_SOURCE_HOSTS`. X/Twitter is not used as a source. The deadline must be at least 6 minutes ahead.
 3. The spec is canonicalized (sorted keys, NFC) and hashed with SHA-256. The first 12 hex characters of the hash go into the on-chain market name. The full spec is served at `/specs/<hash>.json`.
-4. The server wallet creates the market on pm-AMM on Solana devnet. Creating and resolving are admin-only during the hackathon (bearer `ADMIN_TOKEN`). Viewing and trading are public. Users trade YES or NO from their own wallets.
+4. The server wallet creates the market on pm-AMM on Solana devnet. Anyone can create a market within the public caps (see Public creation below). Admin creation (bearer `ADMIN_TOKEN`) is not capped, and resolving is admin-only. Viewing and trading are public. Users trade YES or NO from their own wallets or a devnet burner wallet.
 5. After the deadline, the operator runs the resolver. It fetches the source with an SSRF-guarded fetcher: the allowlist is enforced on redirects, private IPs are blocked, the body is capped at 2 MiB, the timeout is 10 s, and at most 3 redirects are followed. The LLM must return a verdict, a confidence and a quote. The market resolves YES or NO only if the quote is at least 20 characters, confidence is at least 0.8, and the quote appears verbatim (after whitespace and NFC normalization) in the fetched snapshot. Otherwise the market is held. A held or open market can be retried, up to 3 attempts in total.
 6. Every decision and transaction is appended to a hash-chained JSONL audit log. Each entry stores `prevEntryHash` and `entryHash`, plus the spec hash, source URL, snapshot hash, model, prompt hash, raw output, verdict and tx signature. View it at `/audit`, as JSON at `/api/audit`, raw at `/api/audit/raw`, or verify it with `npm run verify-audit`. A failed source fetch is not logged but still uses one of the 3 attempts.
-7. Winners claim from their own wallet on the market page.
+7. Winners claim from their own wallet on the market page. The claim panel detects a winning-share balance.
+
+## Real user and problem
+
+Users: communities, creators and DAOs that want a small market on a public, checkable fact, with auditable resolution.
+
+One flow: a maintainer asks "Will repo X have release v2.0 published as of Dec 31?" and points the source at the GitHub releases API (allowlisted). Followers trade YES or NO with a burner wallet. After the deadline the resolver fetches the page and quotes it. Anyone can check the quote and the audit chain.
+
+## Public creation, stats, burner wallet
+
+- Public market creation, with caps: 10 markets in total, 3 per IP per day, a deadline at most 30 days out, allowlisted sources only, and a server balance check. It is off unless `PUBLIC_CREATION=1` is set. Each public market costs the server wallet 50 mUSDC plus about 0.05 SOL. The server wallet holds about 4.6 SOL and 543 mUSDC, so 10 public markets cost about 500 mUSDC plus 0.5 SOL. `GET /api/create-config` returns the live caps and the number used.
+- `/stats` page and `/api/stats`: devnet, mUSDC, the newest 30 markets, the last 100 signatures of each.
+- A devnet burner wallet with one-tap trading. It is funded by the pm-AMM faucet. SOL arrives with the faucet drip when the faucet has it enabled.
+- Optional audit anchor: with `ANCHOR_AUDIT=1` each post-resolve audit head is written to Solana in a memo tx (about 5000 lamports per resolve, paid by the server wallet).
 
 ## Why pm-AMM
 
-- LPs lose value at a uniform rate whatever the price. Paradigm derived this AMM for outcome tokens (Moallemi and Robinson, "pm-AMM: A Uniform AMM for Prediction Markets", Nov 2024, https://www.paradigm.xyz/writing/pm-amm).
-- The dynamic form withdraws liquidity toward the deadline.
-- The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator. YES<->NO swaps are free. Source: https://predict-pm-amm.dev/.
+- Markets are created on-chain through `@pm-amm/sdk` (`lib/pmamm.ts`), with a 50 mUSDC creator deposit.
+- Users swap YES or NO against the pool. Quotes and the slippage-bounded minimum output are computed in the browser from pool state (`lib/quote.ts`, `components/TradePanel.tsx`). The quote scales liquidity with the time left to `endTs` (`lib/quote.ts:10-14`).
+- The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator. YES<->NO swaps are free (`node_modules/@pm-amm/sdk/llms.txt:18`).
+- Winners call `claimWinnings` after resolution.
 
 Devnet details:
 
@@ -30,8 +44,12 @@ Devnet details:
 
 ## Trust model and limits
 
-- The resolver is centralized: one service decides each outcome.
-- The audit log is tamper-evident, not trustless. It shows that history changed, not that the resolver judged correctly.
+- The resolver is centralized: the server wallet resolves on-chain.
+- The audit log is tamper-evident, not trustless. It shows that history changed, not that the resolver judged correctly. Check the hash chain with `npm run verify-audit`.
+- With `ANCHOR_AUDIT=1` the audit head is also written to Solana in a memo tx. Check it with `npm run verify-audit -- --anchor`.
+- The decision gate requires a verbatim quote of at least 20 characters from the fetched source. It checks only that the quote exists in the source. It does not prove the quote supports the verdict.
+- Low confidence or UNCLEAR results go to HOLD.
+- The resolver prompt gets the deadline and the fetch time. Questions must be phrased "as of the deadline", because one snapshot is fetched after the deadline. Drafts using "before/by the deadline" or "at any point" are rejected.
 - Devnet only. The app server refuses any RPC other than api.devnet.solana.com (lib/pmamm.ts). scripts/spike.ts uses a weaker substring check, so only point it at devnet.
 - Mock USDC only.
 - The store is file-backed (`DATA_DIR`) with in-process guards. Run a single server instance.
@@ -78,7 +96,14 @@ Environment variables (see `.env.example`):
 | `DEVNET_SECRET_KEY` | Server wallet key. Devnet throwaway only. |
 | `DEVNET_SECRET_KEY_2` | Optional second throwaway trader key. |
 | `RPC_URL` | Solana RPC. Must be api.devnet.solana.com. |
-| `ADMIN_TOKEN` | Bearer token. Required to create and resolve markets. |
+| `ADMIN_TOKEN` | Bearer token. Required to resolve markets and to create uncapped admin markets. |
+| `PUBLIC_CREATION` | Must be `1` to allow public creation; anything else (or unset) disables it. |
+| `PUBLIC_MARKET_CAP` | Max public markets in total. Default `10`. |
+| `PUBLIC_PER_IP_DAILY` | Max public markets per IP per day. Example `3`. |
+| `PUBLIC_MAX_DEADLINE_DAYS` | Max days to the deadline of a public market. Example `30`. |
+| `MIN_SERVER_SOL` | Public creation is refused below this server SOL balance. Example `0.1`. |
+| `MIN_SERVER_USDC` | Public creation is refused below this server mUSDC balance. Example `60`. |
+| `ANCHOR_AUDIT` | `1` writes each post-resolve audit head to Solana via a memo tx. |
 | `ALLOWED_SOURCE_HOSTS` | Comma-separated source hosts. Unset uses the defaults. |
 | `RATE_LIMIT_IP_HEADER` | Header that carries the real client IP for rate limiting. |
 | `DATA_DIR` | Where specs, snapshots, markets and the audit log are stored. Default `data`. |
@@ -107,13 +132,13 @@ Funds:
 
 The live instance runs the Next.js production build as a systemd service behind Caddy, which terminates HTTPS. `DATA_DIR` points at a persistent data directory that holds specs, markets, snapshots and `audit.jsonl`. Run one instance only, because the store is file-backed and the limiter is in memory. Set `RATE_LIMIT_IP_HEADER` to match your proxy, or rely on the rightmost `X-Forwarded-For` entry with exactly one trusted proxy.
 
+`RATE_LIMIT_IP_HEADER` must be set behind the proxy. Without it the limiter takes the rightmost `X-Forwarded-For` entry, so a client can rotate a single-value `X-Forwarded-For` header to evade the draft and per-IP creation limits, and requests with no `X-Forwarded-For` all share one `unknown` bucket. With it set, the first value of that header is used, and a missing or non-IP value also falls into `unknown`.
+
 ## Roadmap
 
 - Decentralized or multi-party resolution, with a dispute window.
-- Anchor audit log heads on-chain.
 - A shared store and rate limiter so more than one instance can run.
 - Mainnet only after an audit.
-- Open market creation beyond admin.
 
 Demo video: TODO (link to be added)
 

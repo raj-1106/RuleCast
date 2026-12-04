@@ -3,20 +3,15 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { explorerTx } from "@/lib/constants";
 import { sha256Hex } from "@/lib/canonical";
+import { statusLine } from "@/lib/marketTime";
 import type { MarketView } from "@/lib/types";
+import type { AnchorRecord } from "@/lib/anchor";
 import { ExtLink, StatusPill, short, splitName } from "@/components/shared";
 import StatsPanel from "@/components/StatsPanel";
 import TradePanel from "@/components/TradePanel";
 import ResolvePanel from "@/components/ResolvePanel";
 
 type Verify = { s: "idle" | "checking" | "err" } | { s: "ok" | "bad"; computed: string };
-
-function countdown(deadline: number, now: number) {
-  const d = deadline - now;
-  if (d <= 0) return "Deadline passed. Awaiting resolution.";
-  const days = Math.floor(d / 86400), h = Math.floor((d % 86400) / 3600), m = Math.floor((d % 3600) / 60), sec = d % 60;
-  return `Closes in ${days ? `${days}d ` : ""}${days || h ? `${h}h ` : ""}${m}m${d < 3600 ? ` ${sec}s` : ""}`;
-}
 
 export default function MarketClient({ marketId }: { marketId: number }) {
   const [view, setView] = useState<MarketView | null>(null);
@@ -26,6 +21,7 @@ export default function MarketClient({ marketId }: { marketId: number }) {
   const [ver, setVer] = useState<Verify>({ s: "idle" });
   const [copied, setCopied] = useState("");
   const [resolveNote, setResolveNote] = useState<{ side: "yes" | "no"; txSig: string | null } | null>(null);
+  const [anchor, setAnchor] = useState<AnchorRecord | null>(null);
   const noteFocused = useRef(false);
 
   const load = useCallback(() => {
@@ -35,6 +31,19 @@ export default function MarketClient({ marketId }: { marketId: number }) {
       .catch(() => setErr("Couldn't load this market."));
   }, [marketId]);
   useEffect(load, [load]);
+  useEffect(() => {
+    let live = true;
+    fetch("/api/audit/anchors")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((d: { anchors: AnchorRecord[] }) => {
+        const mine = d.anchors.filter((a) => a.marketId === marketId).sort((a, b) => a.at.localeCompare(b.at));
+        if (live) setAnchor(mine[mine.length - 1] ?? null);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [marketId]);
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(t);
@@ -113,7 +122,8 @@ export default function MarketClient({ marketId }: { marketId: number }) {
           <div><StatusPill status={record.status} verdict={record.verdict} /></div>
           <h1>{spec.question || title}</h1>
           <p className="muted" aria-live="off">
-            <time dateTime={new Date(spec.deadline * 1000).toISOString()}>{countdown(spec.deadline, now)}</time> ({new Date(spec.deadline * 1000).toLocaleString()}, your time)
+            <time dateTime={new Date(spec.deadline * 1000).toISOString()}>{statusLine({ status: record.status, resolvedSide: record.verdict ?? null, deadline: spec.deadline, now, resolvedAt: verdictEntry ? Math.floor(Date.parse(verdictEntry.fetchedAt) / 1000) || null : null })}</time>{" "}
+            {record.status === "resolved" ? `(deadline was ${new Date(spec.deadline * 1000).toLocaleString()})` : `(${new Date(spec.deadline * 1000).toLocaleString()}, your time)`}
           </p>
           <p className="muted mono">#{record.marketId} · {record.specHash.slice(0, 12)}</p>
         </header>
@@ -150,6 +160,12 @@ export default function MarketClient({ marketId }: { marketId: number }) {
             {ver.s === "err" && "✕ Couldn't fetch the spec file. Try again."}
           </div>
           <p className="muted">Runs in your browser: fetches the spec file, hashes it, compares to the hash in the market name.</p>
+          {anchor && record.status === "open" && (
+            <p className="muted">
+              <span className="verify--ok">✓ Audit head anchored on Solana.</span> <ExtLink href={explorerTx(anchor.signature)}><span className="mono">{short(anchor.signature, 6)}</span></ExtLink>{" "}
+              {anchor.entryCount} entries · <time dateTime={anchor.at}>{new Date(anchor.at).toLocaleString()}</time>. Proves the log head existed at that time, not that the verdict was correct.
+            </p>
+          )}
         </section>
 
         {(record.status === "open" || record.status === "held") && now >= spec.deadline && (
@@ -182,6 +198,12 @@ export default function MarketClient({ marketId }: { marketId: number }) {
               {(record.resolveSig || txEntry?.txSig) && <><dt>Resolve tx</dt><dd><ExtLink href={explorerTx((record.resolveSig ?? txEntry!.txSig)!)}><span className="mono">{short((record.resolveSig ?? txEntry!.txSig)!, 6)}</span></ExtLink></dd></>}
               {verdictEntry && <><dt>Audit entry</dt><dd><Link href={`/audit#${verdictEntry.entryHash}`}>View in audit log</Link> <span className="mono">{short(verdictEntry.entryHash, 6)}</span></dd></>}
             </dl>
+            {anchor && (
+              <p className="muted" style={{ marginTop: "var(--s-3)" }}>
+                <span className="verify--ok">✓ Audit head anchored on Solana.</span> <ExtLink href={explorerTx(anchor.signature)}><span className="mono">{short(anchor.signature, 6)}</span></ExtLink>{" "}
+                {anchor.entryCount} entries · <time dateTime={anchor.at}>{new Date(anchor.at).toLocaleString()}</time>. Proves the log head existed at that time, not that the verdict was correct.
+              </p>
+            )}
             <p className="muted" style={{ marginTop: "var(--s-3)" }}>The resolver is centralized. You can check its decision in the audit log; see the note at the bottom of every page.</p>
           </section>
         )}

@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mockLlm, draftSpec } from "../lib/llm";
+import { temporalIssue } from "../lib/spec";
 
 process.env.ALLOWED_SOURCE_HOSTS = "example.com";
 
@@ -32,6 +33,27 @@ test("draft with past or too-soon deadline is rejected", async () => {
     await assert.rejects(draftSpec("t", mockLlm(JSON.stringify({ ...valid, deadline: d })), () => now), /deadline must be a future unix timestamp/, String(d));
   }
   assert.deepEqual(await draftSpec("t", mockLlm(JSON.stringify({ ...valid, deadline: now + 360 })), () => now), { ...valid, deadline: now + 360 });
+});
+
+test("draft with 'before the deadline' is rewritten to 'as of the deadline'", async () => {
+  const s = await draftSpec("t", mockLlm(JSON.stringify({ ...valid, question: "Will X happen before the deadline?", resolvesNoIf: "n by deadline" })));
+  assert.equal(s.question, "Will X happen as of the deadline?");
+  assert.equal(s.resolvesNoIf, "n as of the deadline");
+});
+
+test("draft that becomes too long after rewriting throws a clean Error, not a ZodError", async () => {
+  const question = "x".repeat(188) + " by deadline"; // 200 chars, 207 after rewrite
+  await assert.rejects(
+    draftSpec("t", mockLlm(JSON.stringify({ ...valid, question }))),
+    (e: Error) => e.constructor === Error && e.message === "Draft question too long after rewriting; shorten it.",
+  );
+});
+
+test("draft with 'at any point' is still rejected", async () => {
+  await assert.rejects(
+    draftSpec("t", mockLlm(JSON.stringify({ ...valid, question: "Will X happen at any point?" }))),
+    /Replace "at any point" with "as of the deadline"/,
+  );
 });
 
 test("missing sourceUrl throws", async () => {
@@ -190,6 +212,7 @@ test("mock default: draft is a valid spec on an allowed host", () =>
   withMock(async () => {
     const s = await draftSpec("t", getLlm());
     assert.equal(new URL(s.sourceUrl).hostname, "github.com");
+    assert.equal(temporalIssue(s), null);
   }));
 
 test("mock default: resolve is schema-valid and yields HOLD, never a verdict", () =>

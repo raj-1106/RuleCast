@@ -7,7 +7,9 @@ import type { MarketSpec } from "@/lib/types";
 
 const MIN_LEAD = 6 * 60;
 const TOKEN_KEY = "rulecast.adminToken";
-const ADMIN_ONLY = "Creating markets is admin-only during the hackathon. Viewing and trading markets stays public.";
+const DEFAULT_MAX_DAYS = 30;
+type CreateConfig = { enabled: boolean; cap: number; used: number; perIpDaily: number; maxDeadlineDays: number };
+const hoursText = (sec: number) => { const h = Math.max(1, Math.ceil(sec / 3600)); return `${h} ${h === 1 ? "hour" : "hours"}`; };
 const FIELDS = ["question", "resolvesYesIf", "resolvesNoIf", "sourceUrl", "deadline"];
 const fid = (k: string) => `f-${k}`;
 const toLocal = (sec: number) => new Date(sec * 1000 - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
@@ -38,6 +40,9 @@ export default function NewMarket() {
   const [preview, setPreview] = useState<{ hash: string; name: string } | null>(null);
   const [token, setToken] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
+  const [cfg, setCfg] = useState<CreateConfig | null>(null);
+  const maxDays = cfg?.maxDeadlineDays ?? DEFAULT_MAX_DAYS;
+  const MAX_LEAD = maxDays * 86400;
   const errRef = useRef<HTMLDivElement>(null);
   const qRef = useRef<HTMLInputElement>(null);
 
@@ -45,7 +50,8 @@ export default function NewMarket() {
   const q = question.trim();
   const deadline = fromLocal(dl);
   const deadlineOk = Number.isFinite(deadline) && deadline >= now + MIN_LEAD;
-  const complete = q.length > 0 && q.length <= 200 && q.isWellFormed() && yes.trim() !== "" && no.trim() !== "" && isHttp(url.trim()) && deadlineOk;
+  const deadlineFar = !token && Number.isFinite(deadline) && deadline > now + MAX_LEAD;
+  const complete = q.length > 0 && q.length <= 200 && q.isWellFormed() && yes.trim() !== "" && no.trim() !== "" && isHttp(url.trim()) && deadlineOk && !deadlineFar;
   const spec: MarketSpec | null = complete ? { question: q, resolvesYesIf: yes, resolvesNoIf: no, sourceUrl: url.trim(), deadline } : null;
   const specKey = spec ? canonicalJson(spec) : "";
 
@@ -69,6 +75,17 @@ export default function NewMarket() {
   }, [specKey]);
 
   useEffect(() => {
+    let live = true;
+    fetch("/api/create-config")
+      .then((r) => (r.ok ? r.json() : Promise.reject()))
+      .then((j) => live && setCfg(j))
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (typeof window !== "undefined") setToken(sessionStorage.getItem(TOKEN_KEY) ?? "");
   }, []);
 
@@ -90,6 +107,7 @@ export default function NewMarket() {
       const r = await fetch("/api/draft", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) });
       const j = await r.json().catch(() => ({}));
       if (r.status === 429) return setErr({ title: "Too many drafts. Wait a minute and try again." });
+      if (r.status === 400 && j.error) return setErr({ title: "Fix the source or rules.", detail: j.error, retry: "draft" });
       if (!r.ok) throw new Error(j.error ?? `HTTP ${r.status}`);
       const s = j.spec as MarketSpec;
       setQuestion(s.question);
@@ -112,6 +130,7 @@ export default function NewMarket() {
     const cur = Math.floor(Date.now() / 1000);
     setNow(cur);
     if (spec.deadline < cur + MIN_LEAD) return setErr({ title: "Fix these fields", issues: [{ field: "deadline", message: "Pick a time at least 6 minutes from now." }] });
+    if (!token && spec.deadline > cur + MAX_LEAD) return setErr({ title: "Fix these fields", issues: [{ field: "deadline", message: `Pick a time within ${maxDays} days.` }] });
     setCreating(true);
     setErr(null);
     try {
@@ -121,7 +140,13 @@ export default function NewMarket() {
         setMsg("Market created. Opening...");
         return router.push(`/m/${j.marketId}`);
       }
-      if (r.status === 401 || r.status === 503) setErr({ title: ADMIN_ONLY });
+      if (r.status === 403 && j.code === "public_cap") setErr({ title: "The public creation limit for this demo is reached." });
+      else if (r.status === 429 && j.code === "ip_cap") {
+        const sec = Number(r.headers.get("Retry-After"));
+        setErr({ title: `You've created ${cfg?.perIpDaily ?? "the maximum number of"} markets today. ${sec > 0 ? `Try again in ${hoursText(sec)}.` : "Try again later."}` });
+      } else if (r.status === 503 && j.code === "low_funds") setErr({ title: "The server wallet is low on devnet funds; creation is paused." });
+      else if (r.status === 401) setErr({ title: `Market creation is admin-only right now.${token ? "" : " If you have an admin token, enter it under \"Admin\" below the create button."}` });
+      else if (r.status === 503) setErr({ title: "Market creation is unavailable right now.", detail: j.error ?? `HTTP ${r.status}` });
       else if (r.status === 400) setErr({ title: "Fix these fields", issues: (j.issues ?? []).map((i: any) => ({ field: String(i.path?.[0] ?? ""), message: i.message })) });
       else if (r.status === 409) setErr({ title: "This spec already has a market.", detail: j.error, href: j.marketId ? `/m/${j.marketId}` : undefined });
       else setErr({ title: "Devnet didn't accept the transaction. Nothing was created.", detail: j.error ?? `HTTP ${r.status}`, retry: "create" });
@@ -134,7 +159,7 @@ export default function NewMarket() {
 
   const fe = (k: string) => err?.issues?.find((i) => i.field === k)?.message;
   const bar = preview ? preview.name.lastIndexOf("|") : 0;
-  const props = (k: string) => ({ id: fid(k), autoComplete: "off", "aria-invalid": fe(k) ? (true as const) : undefined, "aria-describedby": `${fid(k)}-h` });
+  const props = (k: string) => ({ id: fid(k), autoComplete: "off", "aria-invalid": fe(k) ? (true as const) : undefined, "aria-describedby": k === "question" || k === "resolvesYesIf" ? `${fid(k)}-h f-rules-hint` : `${fid(k)}-h` });
   const fieldError = (k: string) => (fe(k) ? <span className="field__error"><span aria-hidden>✕</span>{fe(k)}</span> : null);
 
   return (
@@ -174,6 +199,7 @@ export default function NewMarket() {
               <label htmlFor="f-resolvesNoIf">Resolves NO if (required)</label>
               <textarea {...props("resolvesNoIf")} className="textarea" rows={3} spellCheck value={no} onChange={(e) => setNo(e.target.value)} />
               <span id="f-resolvesNoIf-h" className="sr-only">Condition for NO</span>
+              <span className="field__hint" id="f-rules-hint">Phrase rules &quot;as of the deadline&quot;. The resolver reads one page fetched after the deadline, so &quot;before/by the deadline&quot; and &quot;at any point&quot; are rejected.</span>
               {fieldError("resolvesNoIf")}
             </div>
             <div className="field">
@@ -184,12 +210,12 @@ export default function NewMarket() {
             </div>
             <div className="field">
               <label htmlFor="f-deadline">Deadline (required)</label>
-              <input {...props("deadline")} className="input" type="datetime-local" min={toLocal(now + MIN_LEAD)} value={dl} onChange={(e) => setDl(e.target.value)} />
+              <input {...props("deadline")} className="input" type="datetime-local" min={toLocal(now + MIN_LEAD)} max={token ? undefined : toLocal(now + MAX_LEAD)} value={dl} onChange={(e) => setDl(e.target.value)} />
               <span className="field__hint" id="f-deadline-h">
-                At least 6 minutes from now, in your local time.{" "}
-                {Number.isFinite(deadline) && (deadlineOk ? new Date(deadline * 1000).toLocaleString() : "Pick a time at least 6 minutes from now.")}
+                {token ? "At least 6 minutes from now" : `Between 6 minutes and ${maxDays} days from now`}, in your local time.{" "}
+                {Number.isFinite(deadline) && (deadlineFar ? "" : deadlineOk ? new Date(deadline * 1000).toLocaleString() : "Pick a time at least 6 minutes from now.")}
               </span>
-              {fieldError("deadline")}
+              {fieldError("deadline") ?? (deadlineFar && <span className="field__error"><span aria-hidden>✕</span>Pick a time within {maxDays} days.</span>)}
             </div>
           </fieldset>
         </div>
@@ -222,9 +248,11 @@ export default function NewMarket() {
           <button className="btn btn--primary btn--block" onClick={create} disabled={!spec || !preview || creating} aria-busy={creating}>
             {creating ? "Creating on devnet..." : "Create market on devnet"}
           </button>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>{ADMIN_ONLY}</p>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>
+            {!cfg ? "Creation is capped per visitor and in total." : !cfg.enabled ? "Public creation is paused; an admin token is required." : `Capped: ${cfg.perIpDaily} per day per visitor. ${Math.max(0, cfg.cap - cfg.used)} of ${cfg.cap} public demo markets left.`}
+          </p>
           <details style={{ marginTop: "var(--s-2)" }}>
-            <summary>Admin token</summary>
+            <summary className="muted" style={{ fontSize: "var(--fs-sm)" }}>Admin</summary>
             <div className="field">
               <label htmlFor="admin-token" className="sr-only">Admin token</label>
               <input id="admin-token" className="input" type="password" autoComplete="off" value={token} onChange={(e) => saveToken(e.target.value)} />
@@ -232,7 +260,7 @@ export default function NewMarket() {
               {token && <button className="link-btn" onClick={() => saveToken("")}>Clear token</button>}
             </div>
           </details>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Created by the RuleCast server wallet on devnet. You don&apos;t sign or pay to create a market.</p>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Created by the RuleCast server wallet on devnet. You don&apos;t sign or pay to create a market. Markets use mock USDC.</p>
         </div>
       </div>
     </>

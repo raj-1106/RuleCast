@@ -18,7 +18,11 @@ export const LlmVerdictSchema = z.object({
 const START = "<<<SOURCE_START>>>";
 const END = "<<<SOURCE_END>>>";
 
-export function buildPrompt(spec: MarketSpec, sourceText: string): string {
+export const TIME_RULE =
+  "The source is a snapshot taken at the fetch time, which is after the deadline. Judge the question as of resolution after the deadline. " +
+  "If it requires a state at or before the deadline (or at a particular time) that the snapshot cannot establish, answer UNCLEAR.";
+
+export function buildPrompt(spec: MarketSpec, sourceText: string, fetchedAt: string): string {
   let src = sourceText;
   for (let prev = ""; prev !== src; ) {
     prev = src;
@@ -30,7 +34,9 @@ export function buildPrompt(spec: MarketSpec, sourceText: string): string {
     `Question: ${spec.question}`,
     `Resolves YES if: ${spec.resolvesYesIf}`,
     `Resolves NO if: ${spec.resolvesNoIf}`,
-    `Deadline (unix seconds): ${spec.deadline}`,
+    `Deadline: ${new Date(spec.deadline * 1000).toISOString()} (unix seconds ${spec.deadline})`,
+    `Source fetched at: ${fetchedAt}`,
+    TIME_RULE,
     'Reply with JSON only: {"verdict": "YES" | "NO" | "UNCLEAR", "quote": <text copied verbatim from the source supporting the verdict>, "confidence": <number 0..1>}',
     START,
     src,
@@ -173,7 +179,7 @@ async function resolveOpen(
   const { body, fetchedAt } = await deps.fetchSource(spec.sourceUrl);
   const snapshotHash = saveSnapshot(body);
   const text = snapshotText(body);
-  const prompt = buildPrompt(spec, text);
+  const prompt = buildPrompt(spec, text, fetchedAt);
   const raw = await deps.llm.complete(prompt, LlmVerdictSchema);
   const decision = decide(raw, text);
 

@@ -43,3 +43,18 @@ test("bad hash throws", () => {
   assert.throws(() => store.getSpec("zz"));
   assert.throws(() => store.findMarketBySpec("../../etc"));
 });
+
+test("listMarkets skips corrupt or invalid files with a warning that names the file but not the content", async (t) => {
+  const dir = path.join(store.dataDir(), "markets");
+  fs.writeFileSync(path.join(dir, "901.json"), "{not json SECRETCONTENT");
+  fs.writeFileSync(path.join(dir, "902.json"), JSON.stringify({ x: 1 }));
+  const warn = t.mock.method(console, "warn", () => {});
+  const list = store.listMarkets();
+  assert.deepEqual(list.map((m) => m.marketId), [7]);
+  const msgs = warn.mock.calls.map((c) => c.arguments.join(" "));
+  assert.equal(msgs.length, 2);
+  assert.ok(msgs.some((m) => m.includes("901.json")));
+  assert.ok(msgs.some((m) => m.includes("902.json")));
+  assert.ok(!msgs.some((m) => m.includes("SECRETCONTENT")));
+  assert.equal(store.findMarketBySpec(H)?.marketId, 7);
+});

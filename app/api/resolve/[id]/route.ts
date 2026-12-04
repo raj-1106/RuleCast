@@ -1,4 +1,5 @@
 import { requireAdmin } from "@/lib/admin";
+import { anchorAuditHead } from "@/lib/anchor";
 import { getLlm } from "@/lib/llm";
 import { fetchMarketState, resolve } from "@/lib/pmamm";
 import { ResolveError, resolveById } from "@/lib/resolver";
@@ -24,6 +25,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       },
       nowSec: () => Math.floor(Date.now() / 1000),
     });
+    void anchorAuditHead({ marketId }).catch(() => {}); // off unless ANCHOR_AUDIT=1; never affects the response
     return Response.json(result);
   } catch (e: any) {
     if (e instanceof ResolveError) return Response.json({ error: e.message }, { status: e.code === "NOT_FOUND" ? 404 : 409 });
