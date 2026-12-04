@@ -22,6 +22,9 @@ export function isBlockedIp(ip: string): boolean {
   return blockList.check(ip, family === 4 ? 'ipv4' : 'ipv6');
 }
 
+// Fixed, not caller-injectable. Some CDNs (e.g. Cloudflare) 403 requests without a User-Agent.
+const FETCH_HEADERS = { 'User-Agent': 'RuleCast-Resolver/1.0 (+https://github.com/raj-1106/RuleCast)', Accept: '*/*' };
+
 export interface SafeFetchOpts {
   lookup?: typeof dns.lookup;
   maxBytes?: number;
@@ -62,7 +65,7 @@ export async function safeFetch(
 
     const res = await new Promise<{ status: number; location?: string; body: Buffer }>((resolve, reject) => {
       const mod = current.protocol === 'https:' ? https : http;
-      const req = mod.request(current, { lookup, method: 'GET', agent: false } as any, (r) => {
+      const req = mod.request(current, { lookup, method: 'GET', agent: false, headers: FETCH_HEADERS } as any, (r) => {
         const status = r.statusCode ?? 0;
         if (status >= 300 && status < 400) {
           r.resume();

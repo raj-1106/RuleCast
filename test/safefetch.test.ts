@@ -95,6 +95,27 @@ test('allowHost is checked on every redirect hop', async () => {
   }
 });
 
+test('safeFetch sends fixed User-Agent and Accept on every redirect hop', async () => {
+  const seen: { ua?: string; accept?: string }[] = [];
+  const server = http.createServer((req, res) => {
+    seen.push({ ua: req.headers['user-agent'], accept: req.headers.accept });
+    if (req.url === '/a') { res.writeHead(302, { location: '/b' }); return void res.end(); }
+    res.end('ok');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  const lookup = ((_h: string, o: any, cb: Function) =>
+    o && o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4)) as any;
+  const isBlocked = (ip: string) => ip !== '127.0.0.1' && isBlockedIp(ip);
+  try {
+    await safeFetch(`http://good.test:${port}/a`, { lookup, isBlocked });
+    const ua = 'RuleCast-Resolver/1.0 (+https://github.com/raj-1106/RuleCast)';
+    assert.deepEqual(seen, [{ ua, accept: '*/*' }, { ua, accept: '*/*' }]);
+  } finally {
+    server.close();
+  }
+});
+
 test('isBlockedIp blocks IPv6 forms embedding IPv4', () => {
   for (const ip of ['::127.0.0.1', '::ffff:0:7f00:1', '2002:7f00:1::']) {
     assert.equal(isBlockedIp(ip), true, ip);
