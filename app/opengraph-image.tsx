@@ -36,7 +36,6 @@ export default function Image() {
               lineHeight: 1.1,
               letterSpacing: "-0.02em",
               WebkitTextStroke: "2px #f3f0e6",
-              textWrap: "balance",
             }}
           >
             Turn a tweet into a prediction market with rules you can check

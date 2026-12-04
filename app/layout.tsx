@@ -10,6 +10,7 @@ import { PROGRAM_ID, explorerAddr } from "@/lib/constants";
 const description = "Paste a tweet or article. RuleCast drafts the rules, hashes them, and opens a prediction market on Solana devnet.";
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://32.236.133.192.sslip.io"),
   title: { default: "RuleCast", template: "%s · RuleCast" },
   description,
   openGraph: { title: "RuleCast", description, type: "website" },
@@ -65,7 +66,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </footer>
         <div className="disclosure" role="note" aria-label="Disclosure">
-          <span className="disclosure__tag">Devnet<span className="sr-only"> only.</span></span> Mock USDC, no real funds. Resolver is centralized. Audit log is tamper-evident, not trustless.
+          <span className="disclosure__tag">Devnet only</span>. Mock USDC, no real funds. Resolver is centralized. Audit log is tamper-evident, not trustless.
         </div>
       </body>
     </html>

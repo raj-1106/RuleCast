@@ -1,12 +1,13 @@
 "use client";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { explorerTx } from "@/lib/constants";
 import { sha256Hex } from "@/lib/canonical";
 import type { MarketView } from "@/lib/types";
 import { ExtLink, StatusPill, short, splitName } from "@/components/shared";
 import StatsPanel from "@/components/StatsPanel";
 import TradePanel from "@/components/TradePanel";
+import ResolvePanel from "@/components/ResolvePanel";
 
 type Verify = { s: "idle" | "checking" | "err" } | { s: "ok" | "bad"; computed: string };
 
@@ -24,6 +25,8 @@ export default function MarketClient({ marketId }: { marketId: number }) {
   const [statsKey, setStatsKey] = useState(0);
   const [ver, setVer] = useState<Verify>({ s: "idle" });
   const [copied, setCopied] = useState("");
+  const [resolveNote, setResolveNote] = useState<{ side: "yes" | "no"; txSig: string | null } | null>(null);
+  const noteFocused = useRef(false);
 
   const load = useCallback(() => {
     setErr("");
@@ -36,6 +39,14 @@ export default function MarketClient({ marketId }: { marketId: number }) {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(t);
   }, []);
+
+  const resolvedNow = view?.record.status === "resolved";
+  useEffect(() => {
+    if (resolveNote && resolvedNow && !noteFocused.current) {
+      noteFocused.current = true;
+      document.getElementById("res-h")?.focus();
+    }
+  }, [resolveNote, resolvedNow]);
 
   if (err && !view)
     return (
@@ -141,9 +152,25 @@ export default function MarketClient({ marketId }: { marketId: number }) {
           <p className="muted">Runs in your browser: fetches the spec file, hashes it, compares to the hash in the market name.</p>
         </section>
 
+        {(record.status === "open" || record.status === "held") && now >= spec.deadline && (
+          <ResolvePanel
+            marketId={marketId}
+            attempts={record.resolveAttempts ?? 0}
+            onResolved={(r) => (setResolveNote(r), load())}
+            onReload={load}
+          />
+        )}
+
         {record.status !== "open" && (
           <section className={`slip resolution resolution--${record.verdict?.toLowerCase() ?? "held"}`} aria-labelledby="res-h">
-            <h2 id="res-h">Resolution</h2>
+            <h2 id="res-h" tabIndex={-1}>Resolution</h2>
+            {resolveNote && record.status === "resolved" && (
+              <p role="status">
+                {resolveNote.txSig
+                  ? <>Resolved {resolveNote.side.toUpperCase()}. <ExtLink href={explorerTx(resolveNote.txSig)}><span className="mono">{short(resolveNote.txSig, 6)}</span></ExtLink></>
+                  : `Resolved ${resolveNote.side.toUpperCase()}. The transaction signature isn't available; the chain shows this market as resolved.`}
+              </p>
+            )}
             {record.status === "held" ? (
               <p>Resolver returned HOLD / UNCLEAR. Market is held; no payout yet.</p>
             ) : (

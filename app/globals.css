@@ -39,7 +39,7 @@
 }
 
 *{box-sizing:border-box}
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;scroll-padding-bottom:5rem}
 body{margin:0;background:var(--bg);color:var(--ink);font:var(--fs-md)/1.5 var(--font-sans);display:flex;flex-direction:column;min-height:100dvh}
 a{color:var(--brand);text-underline-offset:3px}
 h1,h2,h3{margin:0;line-height:1.1}
@@ -75,7 +75,7 @@ h2{font-size:var(--fs-lg);font-weight:700}
 .wallet .wallet-adapter-button-start-icon{margin-right:8px}
 .wallet-adapter-modal-wrapper{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
 .disclosure{position:sticky;bottom:0;z-index:20;background:var(--surface);color:var(--ink-2);border-top:1px solid var(--line);font-size:var(--fs-xs);line-height:1.4;padding:var(--s-2) var(--gutter) max(var(--s-2),env(safe-area-inset-bottom));overflow-wrap:anywhere}
-.disclosure__tag{display:inline-block;color:var(--hold);border:1px solid currentColor;border-radius:var(--r-pill);padding:0 var(--s-2);margin-right:var(--s-2);font-weight:700;text-transform:uppercase;letter-spacing:.08em;line-height:1.5}
+.disclosure__tag{display:inline;color:var(--hold);border:1px solid currentColor;border-radius:var(--r-pill);padding:0 var(--s-2);font-weight:700;text-transform:uppercase;letter-spacing:.08em;line-height:1.5}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);min-height:var(--tap);padding:0 var(--s-5);border-radius:var(--r);border:1px solid transparent;font:600 var(--fs-md)/1 var(--font-sans);cursor:pointer;text-decoration:none;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
