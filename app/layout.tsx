@@ -65,7 +65,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </footer>
         <div className="disclosure" role="note" aria-label="Disclosure">
-          <strong>Devnet only.</strong> Mock USDC, no real funds. The resolver is centralized; the audit log is a tamper-evident record, not a trustless oracle.
+          <span className="disclosure__tag">Devnet<span className="sr-only"> only.</span></span> Mock USDC, no real funds. Resolver is centralized. Audit log is tamper-evident, not trustless.
         </div>
       </body>
     </html>

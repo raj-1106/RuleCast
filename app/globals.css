@@ -9,7 +9,6 @@
   --hold: #8a5a00; --hold-soft: #f6e8c8;
   --on-fill: #ffffff;
   --focus: #2f3de0;
-  --banner-bg: #16150f; --banner-ink: #f6f3ec;
   --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
   --fs-xs: 0.75rem; --fs-sm: 0.875rem; --fs-md: 1rem; --fs-lg: 1.25rem; --fs-xl: 1.75rem;
@@ -31,7 +30,6 @@
     --hold: #f0b84a; --hold-soft: #3a2b0a;
     --on-fill: #12110d;
     --focus: #aab4ff;
-    --banner-bg: #f3f0e6; --banner-ink: #12110d;
   }
 }
 @media (min-width: 640px) { :root { --gutter: 24px; } }
@@ -76,8 +74,8 @@ h2{font-size:var(--fs-lg);font-weight:700}
 .wallet .wallet-adapter-button:focus-visible{outline:3px solid var(--focus);outline-offset:2px}
 .wallet .wallet-adapter-button-start-icon{margin-right:8px}
 .wallet-adapter-modal-wrapper{background:var(--surface);color:var(--ink);border:1px solid var(--line)}
-.disclosure{position:sticky;bottom:0;z-index:20;background:var(--banner-bg);color:var(--banner-ink);font-size:var(--fs-xs);line-height:1.4;padding:var(--s-2) var(--gutter) max(var(--s-2),env(safe-area-inset-bottom))}
-.disclosure strong{text-transform:uppercase;letter-spacing:.08em;margin-right:var(--s-2)}
+.disclosure{position:sticky;bottom:0;z-index:20;background:var(--surface);color:var(--ink-2);border-top:1px solid var(--line);font-size:var(--fs-xs);line-height:1.4;padding:var(--s-2) var(--gutter) max(var(--s-2),env(safe-area-inset-bottom));overflow-wrap:anywhere}
+.disclosure__tag{display:inline-block;color:var(--hold);border:1px solid currentColor;border-radius:var(--r-pill);padding:0 var(--s-2);margin-right:var(--s-2);font-weight:700;text-transform:uppercase;letter-spacing:.08em;line-height:1.5}
 
 /* buttons */
 .btn{display:inline-flex;align-items:center;justify-content:center;gap:var(--s-2);min-height:var(--tap);padding:0 var(--s-5);border-radius:var(--r);border:1px solid transparent;font:600 var(--fs-md)/1 var(--font-sans);cursor:pointer;text-decoration:none;transition:background var(--dur) var(--ease),border-color var(--dur) var(--ease)}
