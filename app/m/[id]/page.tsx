@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { getMarket, getSpec } from "@/lib/store";
+import { getMarketView } from "@/lib/marketView";
 import MarketClient from "./MarketClient";
 
 export const dynamic = "force-dynamic";
@@ -22,12 +23,13 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
     title: spec.question,
     description,
     openGraph: { title: spec.question, description, type: "website" },
-    twitter: { card: "summary", title: spec.question, description },
+    twitter: { card: "summary_large_image", title: spec.question, description },
   };
 }
 
 export default async function MarketPage({ params }: { params: Promise<{ id: string }> }) {
   const id = parseId((await params).id);
   if (!id || !getMarket(id)) notFound();
-  return <MarketClient marketId={id} />;
+  const initial = (await getMarketView(id).catch(() => null)) ?? undefined;
+  return <MarketClient marketId={id} initial={initial} />;
 }

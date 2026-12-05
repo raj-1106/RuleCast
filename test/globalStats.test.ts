@@ -1,6 +1,6 @@
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
-import { aggregateGlobal, getGlobalStats, resetGlobalStatsCache, MAX_SCANNED_MARKETS } from "../lib/globalStats";
+import { aggregateGlobal, getGlobalStats, peekGlobalStats, resetGlobalStatsCache, MAX_SCANNED_MARKETS } from "../lib/globalStats";
 import type { MarketStats } from "../lib/stats";
 import type { MarketRecord } from "../lib/store";
 
@@ -10,7 +10,7 @@ const rec = (id: number, status: MarketRecord["status"] = "open"): MarketRecord 
   marketId: id, marketPda: `pda${id}`, specHash: "h", name: `m${id}`, createSig: "s", status, createdAt: "2026-01-01T00:00:00Z",
 });
 const st = (wallets: string[], trades: number, volumeMicro: number, truncated = false): MarketStats => ({
-  uniqueWallets: wallets.length, wallets, trades, volumeMicro, feesMicro: Math.round(volumeMicro * 0.02), recent: [], truncated, scanned: trades, cachedAt: 0,
+  uniqueWallets: wallets.length, wallets, trades, volumeMicro, feesMicro: Math.round(volumeMicro * 0.02), recent: [], byWallet: [], truncated, scanned: trades, cachedAt: 0,
 });
 
 test("aggregateGlobal unions wallets, sums, counts statuses/null/truncated", () => {
@@ -153,4 +153,47 @@ test("getGlobalStats keeps the good cache when a background refresh fails every 
   assert.equal(after.trades, 6);
   assert.equal(after.failedMarkets, 0);
   assert.equal(after.cachedAt, good.cachedAt);
+});
+
+test("aggregateGlobal leaders merge wallets across markets, top 10 by volume", () => {
+  const withBy = (by: { wallet: string; trades: number; volumeMicro: number }[]): MarketStats => ({ ...st([], 0, 0), byWallet: by });
+  const g = aggregateGlobal([rec(1), rec(2)], [
+    withBy([{ wallet: "A", trades: 2, volumeMicro: 100 }, { wallet: "B", trades: 1, volumeMicro: 500 }]),
+    withBy([{ wallet: "A", trades: 3, volumeMicro: 450 }]),
+    null,
+  ]);
+  assert.deepEqual(g.leaders, [
+    { wallet: "A", trades: 5, volumeMicro: 550, markets: 2 },
+    { wallet: "B", trades: 1, volumeMicro: 500, markets: 1 },
+  ]);
+  const many = withBy(Array.from({ length: 15 }, (_, i) => ({ wallet: `w${i}`, trades: 1, volumeMicro: i + 1 })));
+  const top = aggregateGlobal([rec(1)], [many]).leaders;
+  assert.equal(top.length, 10);
+  assert.equal(top[0].wallet, "w14");
+});
+
+test("peekGlobalStats returns null and starts one background refresh, then the cached value, never awaiting a scan", async () => {
+  let t = 10_000_000;
+  let calls = 0;
+  let release!: () => void;
+  const gate = new Promise<void>((r) => (release = r));
+  const deps = { list: () => [rec(1)], creator: "C", now: () => t, stats: async () => { calls++; await gate; return st(["W"], calls, 100); } };
+  assert.equal(peekGlobalStats(deps), null); // would hang if it awaited the scan
+  assert.equal(peekGlobalStats(deps), null);
+  assert.equal(calls, 1); // single in flight
+  release();
+  await getGlobalStats(deps); // joins the in-flight refresh
+  assert.equal(peekGlobalStats(deps)?.trades, 1);
+  assert.equal(calls, 1); // fresh: no new scan
+  t += 61_000;
+  assert.equal(peekGlobalStats(deps)?.trades, 1); // stale value served at once
+  await new Promise((r) => setImmediate(r));
+  assert.equal(calls, 2); // and one refresh started
+});
+
+test("peekGlobalStats swallows refresh errors", async () => {
+  const deps = { list: () => [rec(1)], creator: "C", now: () => 1, stats: async () => { throw new Error("rpc"); } };
+  assert.equal(peekGlobalStats(deps), null);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(peekGlobalStats(deps), null);
 });

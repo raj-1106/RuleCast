@@ -22,7 +22,7 @@ test("recent is newest 10 by blockTime, nulls last", () => {
   const s = aggregateStats(txs, "C");
   assert.equal(s.recent.length, 10);
   assert.deepEqual(s.recent.map((r) => r.blockTime), [12, 11, 10, 9, 8, 7, 6, 5, 4, 3]);
-  assert.deepEqual(aggregateStats([], "C"), { uniqueWallets: 0, wallets: [], trades: 0, volumeMicro: 0, feesMicro: 0, recent: [] });
+  assert.deepEqual(aggregateStats([], "C"), { uniqueWallets: 0, wallets: [], trades: 0, volumeMicro: 0, feesMicro: 0, recent: [], byWallet: [] });
 });
 
 const payer = PublicKey.unique();
@@ -70,4 +70,12 @@ test("capCache clears a map only once it exceeds the max", () => {
   m.set("x", 1);
   capCache(m);
   assert.equal(m.size, 0);
+});
+
+test("byWallet sums per wallet, excludes creator, sorted by volume desc", () => {
+  const txs = [sw("a", "C", 9_000_000, 1), sw("b", "W1", 1_000_000, 2), sw("c", "W2", 5_000_000, 3), sw("d", "W1", 2_000_000, 4)];
+  assert.deepEqual(aggregateStats(txs, "C").byWallet, [
+    { wallet: "W2", trades: 1, volumeMicro: 5_000_000 },
+    { wallet: "W1", trades: 2, volumeMicro: 3_000_000 },
+  ]);
 });

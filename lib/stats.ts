@@ -11,6 +11,7 @@ export type MarketStats = {
   trades: number;
   volumeMicro: number;
   feesMicro: number;
+  byWallet: { wallet: string; trades: number; volumeMicro: number }[]; // creator excluded, volume descending
   recent: { sig: string; wallet: string; dir: SwapDir; usdcMicro: number; blockTime: number | null }[];
   truncated: boolean;
   scanned: number;
@@ -20,12 +21,21 @@ export type MarketStats = {
 export function aggregateStats(txs: ParsedSwap[], creator: string): Omit<MarketStats, "truncated" | "scanned" | "cachedAt"> {
   const volumeMicro = txs.reduce((a, t) => a + t.usdcMicro, 0);
   const wallets = [...new Set(txs.map((t) => t.wallet).filter((w) => w !== creator))].sort();
+  const per = new Map<string, { wallet: string; trades: number; volumeMicro: number }>();
+  for (const t of txs) {
+    if (t.wallet === creator) continue;
+    const e = per.get(t.wallet) ?? { wallet: t.wallet, trades: 0, volumeMicro: 0 };
+    e.trades++;
+    e.volumeMicro += t.usdcMicro;
+    per.set(t.wallet, e);
+  }
   return {
     uniqueWallets: wallets.length,
     wallets,
     trades: txs.length,
     volumeMicro,
     feesMicro: Math.round(volumeMicro * 0.02), // approx: 2% of the wallet's USDC leg (SWAP_FEE_BPS)
+    byWallet: [...per.values()].sort((a, b) => b.volumeMicro - a.volumeMicro),
     recent: [...txs].sort((a, b) => (b.blockTime ?? -1) - (a.blockTime ?? -1)).slice(0, 10),
   };
 }

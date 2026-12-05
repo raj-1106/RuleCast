@@ -1,7 +1,11 @@
 import Link from "next/link";
 import MarketRows from "@/components/MarketRows";
 import LiveNumbers from "@/components/LiveNumbers";
-import { ExtLink } from "@/components/shared";
+import { ExtLink, StatusPill } from "@/components/shared";
+import { peekGlobalStats } from "@/lib/globalStats";
+import { pickFeatured } from "@/lib/featured";
+
+export const dynamic = "force-dynamic";
 
 const steps = [
   { t: "Paste a post", p: "Paste a tweet or article into RuleCast." },
@@ -24,6 +28,8 @@ const why = [
 ];
 
 export default function Home() {
+  const featured = pickFeatured();
+  const stats = peekGlobalStats() ?? undefined;
   return (
     <>
       <section className="hero">
@@ -37,20 +43,32 @@ export default function Home() {
           </div>
           <p className="muted" style={{ marginTop: "var(--s-3)" }}>Anyone can create a market on devnet, within daily caps. Viewing and trading stay public.</p>
         </div>
-        <div className="slip hero-slip" aria-hidden="true">
-          <p className="eyebrow">Example layout, not a live market</p>
-          <dl className="ledger">
-            <div className="ledger__row"><dt>Question</dt><dd>[Will the claim happen by the date?]</dd></div>
-            <div className="ledger__row"><dt>YES if</dt><dd>[condition]</dd></div>
-            <div className="ledger__row"><dt>NO if</dt><dd>[condition]</dd></div>
-            <div className="ledger__row"><dt>Source</dt><dd>[a named page]</dd></div>
-            <div className="ledger__row"><dt>Deadline</dt><dd>[date and time]</dd></div>
-            <div className="ledger__row"><dt>Spec hash</dt><dd className="mono">[sha256 of the spec]</dd></div>
-          </dl>
-        </div>
+        {featured ? (
+          <Link href={`/m/${featured.record.marketId}`} className="slip hero-slip featured-link">
+            <p className="eyebrow">Live on devnet</p>
+            <dl className="ledger">
+              <div className="ledger__row"><dt>Question</dt><dd>{featured.spec.question}</dd></div>
+              <div className="ledger__row"><dt>Status</dt><dd><StatusPill status={featured.record.status} verdict={featured.record.verdict} /></dd></div>
+              <div className="ledger__row"><dt>Source</dt><dd>{new URL(featured.spec.sourceUrl).host}</dd></div>
+            </dl>
+            <p style={{ marginTop: "var(--s-3)" }}>Open this market<span aria-hidden> →</span></p>
+          </Link>
+        ) : (
+          <div className="slip hero-slip" aria-hidden="true">
+            <p className="eyebrow">Example layout, not a live market</p>
+            <dl className="ledger">
+              <div className="ledger__row"><dt>Question</dt><dd>[Will X be above Y as of the deadline?]</dd></div>
+              <div className="ledger__row"><dt>YES if</dt><dd>[condition]</dd></div>
+              <div className="ledger__row"><dt>NO if</dt><dd>[condition]</dd></div>
+              <div className="ledger__row"><dt>Source</dt><dd>[a named page]</dd></div>
+              <div className="ledger__row"><dt>Deadline</dt><dd>[date and time]</dd></div>
+              <div className="ledger__row"><dt>Spec hash</dt><dd className="mono">[sha256 of the spec]</dd></div>
+            </dl>
+          </div>
+        )}
       </section>
 
-      <LiveNumbers />
+      <LiveNumbers initial={stats} />
 
       <section aria-labelledby="how-h" id="how">
         <p className="eyebrow">How it works</p>

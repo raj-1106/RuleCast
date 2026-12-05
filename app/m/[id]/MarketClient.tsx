@@ -3,25 +3,27 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { explorerTx } from "@/lib/constants";
 import { sha256Hex } from "@/lib/canonical";
-import { statusLine } from "@/lib/marketTime";
+import { heldExplanation, statusLine } from "@/lib/marketTime";
 import type { MarketView } from "@/lib/types";
 import type { AnchorRecord } from "@/lib/anchor";
 import { ExtLink, StatusPill, short, splitName } from "@/components/shared";
 import StatsPanel from "@/components/StatsPanel";
 import TradePanel from "@/components/TradePanel";
 import ResolvePanel from "@/components/ResolvePanel";
+import VerifyPanel from "@/components/VerifyPanel";
+import ShareButton from "@/components/ShareButton";
 
 type Verify = { s: "idle" | "checking" | "err" } | { s: "ok" | "bad"; computed: string };
 
-export default function MarketClient({ marketId }: { marketId: number }) {
-  const [view, setView] = useState<MarketView | null>(null);
+export default function MarketClient({ marketId, initial }: { marketId: number; initial?: MarketView }) {
+  const [view, setView] = useState<MarketView | null>(initial ?? null);
   const [err, setErr] = useState("");
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [statsKey, setStatsKey] = useState(0);
   const [ver, setVer] = useState<Verify>({ s: "idle" });
-  const [copied, setCopied] = useState("");
   const [resolveNote, setResolveNote] = useState<{ side: "yes" | "no"; txSig: string | null } | null>(null);
   const [anchor, setAnchor] = useState<AnchorRecord | null>(null);
+  const [mounted, setMounted] = useState(false);
   const noteFocused = useRef(false);
 
   const load = useCallback(() => {
@@ -30,7 +32,10 @@ export default function MarketClient({ marketId }: { marketId: number }) {
       .then(async (r) => (r.ok ? setView(await r.json()) : setErr(r.status === 404 ? "Market not found." : "Couldn't load this market.")))
       .catch(() => setErr("Couldn't load this market."));
   }, [marketId]);
-  useEffect(load, [load]);
+  useEffect(() => {
+    if (!initial) load();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [load]);
   useEffect(() => {
     let live = true;
     fetch("/api/audit/anchors")
@@ -44,12 +49,19 @@ export default function MarketClient({ marketId }: { marketId: number }) {
       live = false;
     };
   }, [marketId]);
+  useEffect(() => setMounted(true), []);
   useEffect(() => {
     const t = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
     return () => clearInterval(t);
   }, []);
 
   const resolvedNow = view?.record.status === "resolved";
+  const polling = !!view && view.record.status !== "resolved" && !!view.auto?.enabled && now >= view.spec.deadline;
+  useEffect(() => {
+    if (!polling) return;
+    const t = setInterval(load, 10000);
+    return () => clearInterval(t);
+  }, [polling, load]);
   useEffect(() => {
     if (resolveNote && resolvedNow && !noteFocused.current) {
       noteFocused.current = true;
@@ -84,6 +96,7 @@ export default function MarketClient({ marketId }: { marketId: number }) {
     }
   })();
   const verdictEntry = [...audit].reverse().find((e) => e.kind === "verdict");
+  const held = heldExplanation({ auto: view.auto, resolveAttempts: record.resolveAttempts ?? 0 });
   const txEntry = [...audit].reverse().find((e) => e.kind === "tx" && e.txSig);
 
   async function verify() {
@@ -96,16 +109,6 @@ export default function MarketClient({ marketId }: { marketId: number }) {
     } catch {
       setVer({ s: "err" });
     }
-  }
-
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(location.href);
-      setCopied("Link copied");
-    } catch {
-      setCopied("Couldn't copy. Copy the address bar link instead.");
-    }
-    setTimeout(() => setCopied(""), 2000);
   }
 
   return (
@@ -121,10 +124,15 @@ export default function MarketClient({ marketId }: { marketId: number }) {
           <Link href="/markets" className="back-link">← Markets</Link>
           <div><StatusPill status={record.status} verdict={record.verdict} /></div>
           <h1>{spec.question || title}</h1>
-          <p className="muted" aria-live="off">
-            <time dateTime={new Date(spec.deadline * 1000).toISOString()}>{statusLine({ status: record.status, resolvedSide: record.verdict ?? null, deadline: spec.deadline, now, resolvedAt: verdictEntry ? Math.floor(Date.parse(verdictEntry.fetchedAt) / 1000) || null : null })}</time>{" "}
+          <p className="muted" aria-live="off" suppressHydrationWarning>
+            <time suppressHydrationWarning dateTime={new Date(spec.deadline * 1000).toISOString()}>{statusLine({ status: record.status, resolvedSide: record.verdict ?? null, deadline: spec.deadline, now, auto: view.auto, resolvedAt: verdictEntry ? Math.floor(Date.parse(verdictEntry.fetchedAt) / 1000) || null : null })}</time>{" "}
             {record.status === "resolved" ? `(deadline was ${new Date(spec.deadline * 1000).toLocaleString()})` : `(${new Date(spec.deadline * 1000).toLocaleString()}, your time)`}
           </p>
+          {view.auto && view.auto.attempts > 0 && record.status !== "resolved" && (
+            <p className="muted">
+              Last attempt {view.auto.lastAttemptAt ? <time suppressHydrationWarning dateTime={new Date(view.auto.lastAttemptAt * 1000).toISOString()}>{new Date(view.auto.lastAttemptAt * 1000).toLocaleTimeString()}</time> : "--"} · attempts used: {view.auto.attempts} (up to {view.auto.maxAttempts} automatic, 3 in total)
+            </p>
+          )}
           <p className="muted mono">#{record.marketId} · {record.specHash.slice(0, 12)}</p>
         </header>
 
@@ -168,7 +176,7 @@ export default function MarketClient({ marketId }: { marketId: number }) {
           )}
         </section>
 
-        {(record.status === "open" || record.status === "held") && now >= spec.deadline && (
+        {(record.status === "open" || record.status === "held") && mounted && now >= spec.deadline && (
           <ResolvePanel
             marketId={marketId}
             attempts={record.resolveAttempts ?? 0}
@@ -188,13 +196,22 @@ export default function MarketClient({ marketId }: { marketId: number }) {
               </p>
             )}
             {record.status === "held" ? (
-              <p>Resolver returned HOLD / UNCLEAR. Market is held; no payout yet.</p>
+              <>
+                <p>Resolver returned HOLD / UNCLEAR. Market is held; no payout yet.</p>
+                <p className="muted">
+                  The resolver could not confirm a verdict from the source.{" "}
+                  {held.kind === "auto" && <>It retries automatically{view.auto?.nextAttemptAt && view.auto.attempts < view.auto.maxAttempts ? <>{" "}at <time suppressHydrationWarning dateTime={new Date(view.auto.nextAttemptAt * 1000).toISOString()}>{new Date(view.auto.nextAttemptAt * 1000).toLocaleTimeString()}</time></> : ""}. If automatic attempts run out, the operator can run one final manual attempt.</>}
+                  {held.kind === "manual" && "Automatic attempts are used up or not available for this market. The operator can run a final manual attempt (up to 3 attempts in total)."}
+                  {held.kind === "exhausted" && "All resolution attempts are used; the market stays under review."}
+                  {" "}Funds stay in the pool until resolution.
+                </p>
+              </>
             ) : (
               <p><StatusPill status="resolved" verdict={record.verdict} /></p>
             )}
             {verdictEntry?.quote && <blockquote>{verdictEntry.quote}<footer className="muted">{host}</footer></blockquote>}
             <dl>
-              {verdictEntry && <><dt>Snapshot hash</dt><dd><span className="mono">{verdictEntry.snapshotHash}</span><div className="muted">Hash of the page text the resolver read.</div></dd></>}
+              {verdictEntry && <><dt>Snapshot hash</dt><dd><span className="mono">{verdictEntry.snapshotHash}</span><div className="muted">SHA-256 of the raw bytes the resolver fetched.</div></dd></>}
               {(record.resolveSig || txEntry?.txSig) && <><dt>Resolve tx</dt><dd><ExtLink href={explorerTx((record.resolveSig ?? txEntry!.txSig)!)}><span className="mono">{short((record.resolveSig ?? txEntry!.txSig)!, 6)}</span></ExtLink></dd></>}
               {verdictEntry && <><dt>Audit entry</dt><dd><Link href={`/audit#${verdictEntry.entryHash}`}>View in audit log</Link> <span className="mono">{short(verdictEntry.entryHash, 6)}</span></dd></>}
             </dl>
@@ -208,12 +225,11 @@ export default function MarketClient({ marketId }: { marketId: number }) {
           </section>
         )}
 
+        <VerifyPanel view={view} />
+
         <StatsPanel marketId={marketId} refreshKey={statsKey} />
 
-        <div className="share">
-          <button className="btn btn--secondary" onClick={copy}>Copy link</button>
-          <span role="status" className="muted">{copied}</span>
-        </div>
+        <ShareButton question={spec.question || title} status={record.status} />
       </div>
     </>
   );

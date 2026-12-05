@@ -4,11 +4,12 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { buildName, canonicalJson, sha256Hex } from "@/lib/canonical";
 import type { MarketSpec } from "@/lib/types";
+import QuickCreate from "@/components/QuickCreate";
 
 const MIN_LEAD = 6 * 60;
 const TOKEN_KEY = "rulecast.adminToken";
 const DEFAULT_MAX_DAYS = 30;
-type CreateConfig = { enabled: boolean; cap: number; used: number; perIpDaily: number; maxDeadlineDays: number };
+type CreateConfig = { enabled: boolean; cap: number; used: number; perIpDaily: number; maxDeadlineDays: number; autoResolve: boolean; dailyCap: number };
 const hoursText = (sec: number) => { const h = Math.max(1, Math.ceil(sec / 3600)); return `${h} ${h === 1 ? "hour" : "hours"}`; };
 const FIELDS = ["question", "resolvesYesIf", "resolvesNoIf", "sourceUrl", "deadline"];
 const fid = (k: string) => `f-${k}`;
@@ -26,6 +27,7 @@ type Err = { title: string; detail?: string; issues?: { field: string; message: 
 
 export default function NewMarket() {
   const router = useRouter();
+  const [tab, setTab] = useState<"quick" | "text">("quick");
   const [text, setText] = useState("");
   const [drafting, setDrafting] = useState(false);
   const [unlocked, setUnlocked] = useState(false);
@@ -45,6 +47,7 @@ export default function NewMarket() {
   const MAX_LEAD = maxDays * 86400;
   const errRef = useRef<HTMLDivElement>(null);
   const qRef = useRef<HTMLInputElement>(null);
+  const lastSpec = useRef<MarketSpec | null>(null);
 
   // The server hashes the zod-parsed spec (question trimmed), so hash the same shape here.
   const q = question.trim();
@@ -125,8 +128,8 @@ export default function NewMarket() {
     }
   }
 
-  async function create() {
-    if (!spec) return;
+  async function submit(spec: MarketSpec) {
+    lastSpec.current = spec;
     const cur = Math.floor(Date.now() / 1000);
     setNow(cur);
     if (spec.deadline < cur + MIN_LEAD) return setErr({ title: "Fix these fields", issues: [{ field: "deadline", message: "Pick a time at least 6 minutes from now." }] });
@@ -140,7 +143,10 @@ export default function NewMarket() {
         setMsg("Market created. Opening...");
         return router.push(`/m/${j.marketId}`);
       }
-      if (r.status === 403 && j.code === "public_cap") setErr({ title: "The public creation limit for this demo is reached." });
+      if (r.status === 403 && j.code === "public_daily_cap") {
+        const sec = Number(r.headers.get("Retry-After"));
+        setErr({ title: `Today's public creation limit is reached. ${sec > 0 ? `Try again in ${hoursText(sec)}.` : "Try again later."}` });
+      } else if (r.status === 403 && j.code === "public_cap") setErr({ title: "The public creation limit for this demo is reached." });
       else if (r.status === 429 && j.code === "ip_cap") {
         const sec = Number(r.headers.get("Retry-After"));
         setErr({ title: `You've created ${cfg?.perIpDaily ?? "the maximum number of"} markets today. ${sec > 0 ? `Try again in ${hoursText(sec)}.` : "Try again later."}` });
@@ -157,14 +163,69 @@ export default function NewMarket() {
     }
   }
 
+  const create = () => spec && submit(spec);
+  const tabs = [["quick", "Quick create"], ["text", "From any text"]] as const;
+  function tabKey(e: React.KeyboardEvent) {
+    const i = tabs.findIndex(([k]) => k === tab);
+    const j = e.key === "ArrowRight" ? (i + 1) % 2 : e.key === "ArrowLeft" ? (i + 1) % 2 : e.key === "Home" ? 0 : e.key === "End" ? 1 : -1;
+    if (j < 0) return;
+    e.preventDefault();
+    setTab(tabs[j][0]);
+    document.getElementById(`tab-${tabs[j][0]}`)?.focus();
+  }
   const fe = (k: string) => err?.issues?.find((i) => i.field === k)?.message;
   const bar = preview ? preview.name.lastIndexOf("|") : 0;
   const props = (k: string) => ({ id: fid(k), autoComplete: "off", "aria-invalid": fe(k) ? (true as const) : undefined, "aria-describedby": k === "question" || k === "resolvesYesIf" ? `${fid(k)}-h f-rules-hint` : `${fid(k)}-h` });
   const fieldError = (k: string) => (fe(k) ? <span className="field__error"><span aria-hidden>✕</span>{fe(k)}</span> : null);
 
+  const errorBox = (
+    <>
+      {err && (
+        <div className="alert alert--error" role="alert" tabIndex={-1} ref={errRef}>
+          <span className="alert__title">{err.title}</span>
+          {err.issues && (
+            <ul>{err.issues.map((i, n) => <li key={n}>{FIELDS.includes(i.field) ? <a href={`#${fid(i.field)}`}>{i.field}</a> : i.field}: {i.message}</li>)}</ul>
+          )}
+          {err.href && <Link href={err.href}>Open the existing market</Link>}
+          {err.title.startsWith("This spec") && !err.href && " Change the question or deadline."}
+          {err.detail && <details><summary>Technical detail</summary><span className="mono">{err.detail}</span></details>}
+          {err.retry && <button className="btn btn--secondary" onClick={err.retry === "draft" ? draft : tab === "quick" && lastSpec.current ? () => submit(lastSpec.current!) : create}>Try again</button>}
+          {err.retry === "draft" && <button className="link-btn" onClick={() => { setErr(null); setUnlocked(true); }}>or write the rules by hand</button>}
+        </div>
+      )}
+    </>
+  );
+  const footer = (
+    <>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>
+            {!cfg ? "Creation is capped per visitor and in total." : !cfg.enabled ? "Public creation is paused; an admin token is required." : `Capped: ${cfg.perIpDaily} per visitor per day, ${cfg.dailyCap} public markets per day, ${Math.max(0, cfg.cap - cfg.used)} of ${cfg.cap} total left.`}
+          </p>
+          <details style={{ marginTop: "var(--s-2)" }}>
+            <summary className="muted" style={{ fontSize: "var(--fs-sm)" }}>Admin</summary>
+            <div className="field">
+              <label htmlFor="admin-token" className="sr-only">Admin token</label>
+              <input id="admin-token" className="input" type="password" autoComplete="off" value={token} onChange={(e) => saveToken(e.target.value)} />
+              <span className="field__hint">Kept in this tab&apos;s session only.</span>
+              {token && <button className="link-btn" onClick={() => saveToken("")}>Clear token</button>}
+            </div>
+          </details>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Created by the RuleCast server wallet on devnet. You don&apos;t sign or pay to create a market. Markets use mock USDC.</p>
+    </>
+  );
+
   return (
     <>
       <h1 style={{ fontSize: "var(--fs-2xl)", marginBottom: "var(--s-3)" }}>New market</h1>
+      <div className="tabs" role="tablist" aria-label="How to create a market" onKeyDown={tabKey}>
+        {tabs.map(([k, label]) => (
+          <button key={k} type="button" role="tab" id={`tab-${k}`} className="tab" aria-selected={tab === k} aria-controls={`panel-${k}`} tabIndex={tab === k ? 0 : -1} onClick={() => setTab(k)}>{label}</button>
+        ))}
+      </div>
+      <div role="tabpanel" id="panel-quick" aria-labelledby="tab-quick" hidden={tab !== "quick"}>
+        <p>Pick a template. The rules, source and resolution are fixed by the template, and the resolver fetches the source data and compares it with the threshold (a fixed rule, no AI judgment), then settles on-chain.</p>
+        <QuickCreate autoResolve={cfg?.autoResolve ?? true} onSubmit={submit} creating={creating} errorBox={tab === "quick" ? errorBox : null} footer={tab === "quick" ? footer : null} />
+      </div>
+      <div role="tabpanel" id="panel-text" aria-labelledby="tab-text" hidden={tab !== "text"}>
       <p>Paste a tweet or article. We draft the rules; you edit them; you create it.</p>
       <div className="new-grid">
         <div>
@@ -232,36 +293,13 @@ export default function NewMarket() {
             {preview ? `${new TextEncoder().encode(preview.name).length} / 64 bytes${bar < q.trimEnd().length ? ". Question shortened on-chain; full text is in the spec." : ""}` : "Fill the spec to see its hash."}
           </p>
           <hr />
-          {err && (
-            <div className="alert alert--error" role="alert" tabIndex={-1} ref={errRef}>
-              <span className="alert__title">{err.title}</span>
-              {err.issues && (
-                <ul>{err.issues.map((i, n) => <li key={n}>{FIELDS.includes(i.field) ? <a href={`#${fid(i.field)}`}>{i.field}</a> : i.field}: {i.message}</li>)}</ul>
-              )}
-              {err.href && <Link href={err.href}>Open the existing market</Link>}
-              {err.title.startsWith("This spec") && !err.href && " Change the question or deadline."}
-              {err.detail && <details><summary>Technical detail</summary><span className="mono">{err.detail}</span></details>}
-              {err.retry && <button className="btn btn--secondary" onClick={err.retry === "draft" ? draft : create}>Try again</button>}
-              {err.retry === "draft" && <button className="link-btn" onClick={() => { setErr(null); setUnlocked(true); }}>or write the rules by hand</button>}
-            </div>
-          )}
+          {tab === "text" && errorBox}
           <button className="btn btn--primary btn--block" onClick={create} disabled={!spec || !preview || creating} aria-busy={creating}>
             {creating ? "Creating on devnet..." : "Create market on devnet"}
           </button>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>
-            {!cfg ? "Creation is capped per visitor and in total." : !cfg.enabled ? "Public creation is paused; an admin token is required." : `Capped: ${cfg.perIpDaily} per day per visitor. ${Math.max(0, cfg.cap - cfg.used)} of ${cfg.cap} public demo markets left.`}
-          </p>
-          <details style={{ marginTop: "var(--s-2)" }}>
-            <summary className="muted" style={{ fontSize: "var(--fs-sm)" }}>Admin</summary>
-            <div className="field">
-              <label htmlFor="admin-token" className="sr-only">Admin token</label>
-              <input id="admin-token" className="input" type="password" autoComplete="off" value={token} onChange={(e) => saveToken(e.target.value)} />
-              <span className="field__hint">Kept in this tab&apos;s session only.</span>
-              {token && <button className="link-btn" onClick={() => saveToken("")}>Clear token</button>}
-            </div>
-          </details>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Created by the RuleCast server wallet on devnet. You don&apos;t sign or pay to create a market. Markets use mock USDC.</p>
+          {tab === "text" && footer}
         </div>
+      </div>
       </div>
     </>
   );

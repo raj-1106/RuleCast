@@ -151,3 +151,31 @@ test('isBlockedIp blocks 2001::/32, 64:ff9b:1::/48, NAT64 loopback and hex-mappe
     assert.equal(isBlockedIp(ip), true, ip);
   }
 });
+
+test('allow404 returns the 404 body with status; other statuses and default still throw', async () => {
+  const server = http.createServer((req, res) => {
+    if (req.url === '/ok') return void res.end('hello');
+    if (req.url === '/nf') { res.writeHead(404); return void res.end('{"message":"Not Found"}'); }
+    if (req.url === '/nfredir') { res.writeHead(302, { location: '/nf' }); return void res.end(); }
+    if (req.url === '/403') { res.writeHead(403); return void res.end('no'); }
+    res.writeHead(500); res.end('err');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const port = (server.address() as AddressInfo).port;
+  const lookup = ((_h: string, o: any, cb: Function) =>
+    o && o.all ? cb(null, [{ address: '127.0.0.1', family: 4 }]) : cb(null, '127.0.0.1', 4)) as any;
+  const isBlocked = (ip: string) => ip !== '127.0.0.1' && isBlockedIp(ip);
+  const base = `http://good.test:${port}`;
+  try {
+    const r = await safeFetch(`${base}/nf`, { lookup, isBlocked, allow404: true });
+    assert.equal(r.status, 404);
+    assert.equal(r.body.toString(), '{"message":"Not Found"}');
+    assert.equal((await safeFetch(`${base}/ok`, { lookup, isBlocked })).status, 200);
+    assert.equal((await safeFetch(`${base}/nfredir`, { lookup, isBlocked, allow404: true })).status, 404);
+    await assert.rejects(safeFetch(`${base}/nf`, { lookup, isBlocked }), /404/);
+    await assert.rejects(safeFetch(`${base}/403`, { lookup, isBlocked, allow404: true }), /403/);
+    await assert.rejects(safeFetch(`${base}/500`, { lookup, isBlocked, allow404: true }), /500/);
+  } finally {
+    server.close();
+  }
+});

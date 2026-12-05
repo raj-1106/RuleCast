@@ -9,7 +9,7 @@ import { getMarket, saveMarket, saveSpec } from "../lib/store";
 import { readAudit, verifyChain } from "../lib/audit";
 import { ResolveError, decide, resolveById, snapshotText } from "../lib/resolver";
 
-process.env.ALLOWED_SOURCE_HOSTS = "example.com";
+process.env.ALLOWED_SOURCE_HOSTS = "example.com,api.github.com,api.coingecko.com";
 process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "perps-resolver-"));
 
 const DEADLINE = 1_000_000;
@@ -326,4 +326,124 @@ test("send error and not resolved on chain (or readState throws): rethrow, stays
     await assert.rejects(resolveById(id, { ...s.deps, readState }), /boom/);
     assert.equal(getMarket(id)?.status, "open");
   }
+});
+
+test("lastAttemptAt is written before the fetch, including when the fetch throws", async () => {
+  const id = seed();
+  const s = setup(out("YES"), { now: DEADLINE + 77 });
+  let seen: number | undefined;
+  await assert.rejects(
+    resolveById(id, { ...s.deps, fetchSource: async () => { seen = getMarket(id)?.lastAttemptAt; throw new Error("blocked"); } }),
+    /blocked/,
+  );
+  assert.equal(seen, DEADLINE + 77);
+  assert.equal(getMarket(id)?.lastAttemptAt, DEADLINE + 77);
+  assert.equal(getMarket(id)?.resolveAttempts, 1);
+  const id2 = seed();
+  await resolveById(id2, setup(out("UNCLEAR"), { now: DEADLINE + 5 }).deps);
+  assert.equal(getMarket(id2)?.lastAttemptAt, DEADLINE + 5);
+});
+
+test("inFlight is shared through globalThis so separate bundles see the same guard", () => {
+  assert.ok((globalThis as any).__rcInFlight instanceof Set);
+});
+
+// ---- deterministic template markets: the LLM is never called ----
+import { templateSpec, type Template } from "../lib/templates";
+
+function tplSetup(t: Template, res: { status?: number; body: string }, opts: { fail?: boolean } = {}) {
+  const ts = templateSpec(t, DEADLINE) as MarketSpec;
+  const h = hashSpec(ts);
+  saveSpec(h, canonicalize(ts));
+  const marketId = nextId++;
+  saveMarket({ marketId, marketPda: `pda${marketId}`, specHash: h, name: "n", createSig: "s", status: "open", createdAt: "2026-01-01T00:00:00Z" });
+  const auditFile = path.join(process.env.DATA_DIR!, `t-${marketId}.jsonl`);
+  const calls: [string, string][] = [];
+  const fetchOpts: unknown[] = [];
+  const deps = {
+    fetchSource: async (u: string, o?: { allow404?: boolean }) => {
+      fetchOpts.push(o);
+      return { body: Buffer.from(res.body), finalUrl: u, fetchedAt: "2026-01-02T00:00:00Z", ...(res.status === undefined ? {} : { status: res.status }) };
+    },
+    llm: { model: "must-not-be-used", complete: async () => { throw new Error("LLM called"); } },
+    resolveOnChain: async (pda: string, side: "yes" | "no") => {
+      calls.push([pda, side]);
+      if (opts.fail) throw new Error("boom");
+      return "SIG9";
+    },
+    nowSec: () => DEADLINE + 1,
+    auditFile,
+  };
+  return { marketId, deps, calls, auditFile, fetchOpts, h };
+}
+const PRICE: Template = { kind: "price", coin: "bitcoin", vs: "usd", threshold: 100 };
+const STARS: Template = { kind: "stars", owner: "a", repo: "b", threshold: 10 };
+const REL: Template = { kind: "release", owner: "a", repo: "b", tag: "v1" };
+
+test("template price: YES and NO resolve without the LLM", async () => {
+  const y = tplSetup(PRICE, { body: '{"bitcoin":{"usd":150}}' });
+  assert.deepEqual((await resolveById(y.marketId, y.deps)).decision, { action: "RESOLVE", side: "yes" });
+  assert.deepEqual(y.calls, [[`pda${y.marketId}`, "yes"]]);
+  assert.deepEqual(y.fetchOpts, [{ allow404: false }]);
+  const n = tplSetup(PRICE, { body: '{"bitcoin":{"usd":50}}' });
+  assert.deepEqual((await resolveById(n.marketId, n.deps)).decision, { action: "RESOLVE", side: "no" });
+  assert.equal(getMarket(n.marketId)?.verdict, "NO");
+});
+
+test("template stars: YES at threshold", async () => {
+  const s = tplSetup(STARS, { body: '{"stargazers_count":10}' });
+  assert.equal((await resolveById(s.marketId, s.deps)).txSig, "SIG9");
+  assert.deepEqual(s.calls, [[`pda${s.marketId}`, "yes"]]);
+});
+
+test("template release: YES, and a clean GitHub 404 is NO (allow404 requested)", async () => {
+  const y = tplSetup(REL, { body: '{"tag_name":"v1","draft":false}' });
+  assert.deepEqual((await resolveById(y.marketId, y.deps)).decision, { action: "RESOLVE", side: "yes" });
+  const n = tplSetup(REL, { status: 404, body: '{"message":"Not Found"}' });
+  assert.deepEqual((await resolveById(n.marketId, n.deps)).decision, { action: "RESOLVE", side: "no" });
+  assert.deepEqual(n.fetchOpts, [{ allow404: true }]);
+});
+
+test("template HOLD: draft release and non-JSON body", async () => {
+  const d = tplSetup(REL, { body: '{"tag_name":"v1","draft":true}' });
+  const r = await resolveById(d.marketId, d.deps);
+  assert.equal(r.decision.action, "HOLD");
+  assert.equal(r.txSig, null);
+  assert.equal(getMarket(d.marketId)?.status, "held");
+  assert.deepEqual(d.calls, []);
+  const j = tplSetup(PRICE, { body: "<html>nope</html>" });
+  assert.equal((await resolveById(j.marketId, j.deps)).decision.action, "HOLD");
+});
+
+test("template audit entry: deterministic model, empty promptHash, measurement as rawOutput", async () => {
+  const s = tplSetup(PRICE, { body: '{"bitcoin":{"usd":150}}' });
+  await resolveById(s.marketId, s.deps);
+  const a = readAudit(s.auditFile);
+  assert.deepEqual(a.map((e) => [e.kind, e.verdict, e.txSig]), [["verdict", "YES", null], ["tx", "YES", "SIG9"]]);
+  assert.equal(a[0].model, "deterministic");
+  assert.equal(a[0].promptHash, "");
+  assert.deepEqual(JSON.parse(a[0].rawOutput), { value: 150, threshold: 100, op: ">=" });
+  assert.match(a[0].snapshotHash, /^[0-9a-f]{64}$/);
+  assert.equal(a[0].fetchedAt, "2026-01-02T00:00:00Z");
+  const h = tplSetup(REL, { body: "[]" });
+  await resolveById(h.marketId, h.deps);
+  const e = readAudit(h.auditFile)[0];
+  assert.equal(e.verdict, "HOLD");
+  assert.equal(JSON.parse(e.rawOutput).reason, "response is not JSON");
+});
+
+test("template: on-chain failure recovers via readState, same as the LLM path", async () => {
+  const s = tplSetup(PRICE, { body: '{"bitcoin":{"usd":150}}' }, { fail: true });
+  (s.deps as any).readState = async () => ({ resolved: true, winningSide: 1 });
+  const r = await resolveById(s.marketId, s.deps);
+  assert.deepEqual(r, { decision: { action: "RESOLVE", side: "yes" }, txSig: null });
+  assert.equal(getMarket(s.marketId)?.status, "resolved");
+});
+
+test("template: attempts cap still applies", async () => {
+  const s = tplSetup(PRICE, { body: "nope" });
+  for (let i = 0; i < 3; i++) assert.equal((await resolveById(s.marketId, s.deps)).decision.action, "HOLD");
+  await assert.rejects(resolveById(s.marketId, s.deps), (e: any) => e instanceof ResolveError && e.code === "ATTEMPTS_EXHAUSTED");
+  assert.equal(getMarket(s.marketId)?.resolveAttempts, 3);
+  assert.ok(getMarket(s.marketId)?.lastAttemptAt);
 });

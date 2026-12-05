@@ -20,7 +20,7 @@ export function StatusPill({ status, verdict }: { status: MarketRecord["status"]
   const [cls, text, glyph] =
     status === "resolved"
       ? verdict === "NO" ? ["no", "Resolved NO", "✕"] : ["yes", `Resolved ${verdict ?? ""}`.trim(), "✓"]
-      : status === "held" ? ["held", "Awaiting resolution", "◐"] : ["open", "Open", ""];
+      : status === "held" ? ["held", "Under review", "◐"] : ["open", "Open", ""];
   return (
     <span className={`status-pill status-pill--${cls}`}>
       {glyph ? <span aria-hidden>{glyph}</span> : <span className="dot" aria-hidden />}

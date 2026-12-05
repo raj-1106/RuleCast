@@ -12,7 +12,8 @@ export type MarketRecord = {
   verdict?: "YES" | "NO";
   resolveSig?: string;
   resolveAttempts?: number;
-  createdAt: string;
+  lastAttemptAt?: number; // unix seconds
+  createdAt: string; // ISO 8601
   createdBy?: "admin" | "public"; // absent = legacy admin
 };
 
@@ -87,8 +88,39 @@ export function findMarketBySpec(hash: string): MarketRecord | null {
   return listMarkets().find((m) => m.specHash === hash) ?? null;
 }
 
+export function getSnapshot(hash: string): Buffer | null {
+  try {
+    return fs.readFileSync(hashPath("snapshots", hash));
+  } catch (e: any) {
+    if (e.code === "ENOENT") return null;
+    throw e;
+  }
+}
+
 export function saveSnapshot(body: Buffer): string {
   const hash = createHash("sha256").update(body).digest("hex");
   write(hashPath("snapshots", hash), body);
   return hash;
+}
+
+// A create whose chain call threw: the tx may still have landed. No IP is stored.
+export type PendingCreate = { specHash: string; marketId?: number; signature?: string; at: number; createdBy: "admin" | "public" };
+
+const pendingFile = () => path.join(/*turbopackIgnore: true*/ dataDir(), "pending-creates.jsonl");
+
+export function appendPending(p: PendingCreate): void {
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.appendFileSync(pendingFile(), JSON.stringify(p) + "\n");
+}
+
+export function readPending(): PendingCreate[] {
+  const text = read(pendingFile());
+  const out: PendingCreate[] = [];
+  for (const l of (text ?? "").split("\n").filter(Boolean)) {
+    try {
+      const p = JSON.parse(l);
+      if (typeof p?.specHash === "string" && Number.isFinite(p.at)) out.push(p);
+    } catch {}
+  }
+  return out;
 }

@@ -70,11 +70,24 @@ export async function anchorAuditHead(o: {
   const headHash: string = JSON.parse(lines[lines.length - 1]).entryHash;
   const file = o.file ?? anchorsFile();
   if (readAnchors(file).at(-1)?.headHash === headHash) return null;
-  const signature = await (o.send ?? sendMemo)(memoText(headHash));
-  const rec: AnchorRecord = { headHash, entryCount: lines.length, marketId: o.marketId, signature, at: new Date().toISOString() };
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  fs.appendFileSync(file, JSON.stringify(rec) + "\n");
-  return rec;
+  // Single-flight per head: a concurrent call for the same head sends nothing and returns null.
+  const g = globalThis as { __anchorInflight?: Map<string, Promise<AnchorRecord>> };
+  const inflight = (g.__anchorInflight ??= new Map());
+  const key = `${file}|${headHash}`;
+  if (inflight.has(key)) return null;
+  const run = (async () => {
+    const signature = await (o.send ?? sendMemo)(memoText(headHash));
+    const rec: AnchorRecord = { headHash, entryCount: lines.length, marketId: o.marketId, signature, at: new Date().toISOString() };
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.appendFileSync(file, JSON.stringify(rec) + "\n");
+    return rec;
+  })();
+  inflight.set(key, run);
+  try {
+    return await run;
+  } finally {
+    inflight.delete(key);
+  }
 }
 
 export function memosFromTx(tx: any): string[] {

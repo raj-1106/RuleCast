@@ -98,3 +98,25 @@ test("z.toJSONSchema works with the allowlist refine", () => {
   const s = z.toJSONSchema(MarketSpec) as any;
   assert.ok(s.properties.sourceUrl && s.properties.deadline);
 });
+
+// Hash computed from the code before the template field existed.
+test("legacy spec hashes identically after the template field was added", () => {
+  const legacy = { question: "Will X happen?", resolvesYesIf: "Yes if é", resolvesNoIf: "No otherwise", sourceUrl: "https://example.com/a", deadline: 1900000000 };
+  const parsed = MarketSpec.parse(legacy);
+  assert.equal(hashSpec(parsed), "d69a51977d25bc488735de067e929200f307086460045146fb3db5781b4223dd");
+  assert.ok(!canonicalize(parsed).includes("template"));
+});
+
+test("template spec round-trips and changes the hash", () => {
+  const template = { kind: "stars", owner: "vercel", repo: "next.js", threshold: 5 } as const;
+  const a = MarketSpec.parse({ ...base, template });
+  assert.deepEqual(MarketSpec.parse(JSON.parse(canonicalize(a))), a);
+  assert.deepEqual(a.template, template);
+  assert.notEqual(hashSpec(a), hashSpec(MarketSpec.parse(base)));
+  assert.throws(() => MarketSpec.parse({ ...base, template: { kind: "price" } }));
+});
+
+test("explicit undefined template does not change the hash", () => {
+  const a = MarketSpec.parse(base);
+  assert.equal(hashSpec({ ...a, template: undefined }), hashSpec(a));
+});

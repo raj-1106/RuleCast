@@ -9,6 +9,7 @@
     "test": "tsx --test \"test/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
     "verify-audit": "tsx scripts/verify-audit.ts",
+    "seed": "tsx scripts/seed.ts",
     "devnet-cycle": "tsx scripts/devnet-cycle.ts"
   },
   "dependencies": {

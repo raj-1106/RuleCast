@@ -5,6 +5,10 @@ import { MarketSpec, StoredSpec } from "./spec";
 import { isAllowedSourceHost } from "./sources";
 import { getMarket, getSpec, saveSnapshot, updateMarket } from "./store";
 import { appendAudit } from "./audit";
+import { norm, snapshotText } from "./snapshotText";
+import { Template, evaluateTemplate } from "./templates";
+
+export { snapshotText };
 
 export type LlmVerdict = { verdict: "YES" | "NO" | "UNCLEAR"; quote: string; confidence: number };
 export type Decision = { action: "RESOLVE"; side: "yes" | "no" } | { action: "HOLD"; reason: string };
@@ -44,63 +48,6 @@ export function buildPrompt(spec: MarketSpec, sourceText: string, fetchedAt: str
   ].join("\n");
 }
 
-const norm = (s: string) => s.replace(/\s+/g, " ").trim().normalize("NFC");
-
-// Single linear pass: every search advances the cursor, nothing rescans. Unterminated
-// comments/tags/script/style swallow the rest of the input (as a browser would hide it).
-function stripMarkup(s: string): string {
-  const n = s.length;
-  const rawText = /<(script|style)(?=[\s/>])/iy;
-  let out = "";
-  let i = 0;
-  while (i < n) {
-    const lt = s.indexOf("<", i);
-    if (lt < 0) return out + s.slice(i);
-    out += s.slice(i, lt);
-    if (s.startsWith("<!--", lt)) {
-      const e = s.indexOf("-->", lt + 4);
-      i = e < 0 ? n : e + 3;
-      out += " ";
-    } else if (/[A-Za-z/!?]/.test(s[lt + 1] ?? "")) {
-      let j = lt + 1;
-      while (j < n && s[j] !== ">") {
-        if (s[j] === '"' || s[j] === "'") {
-          const q = s.indexOf(s[j], j + 1);
-          j = q < 0 ? n : q + 1;
-        } else j++;
-      }
-      i = Math.min(j + 1, n);
-      rawText.lastIndex = lt;
-      const m = j < n ? rawText.exec(s) : null;
-      if (m) {
-        const close = new RegExp(`</${m[1]}(?=[\\s/>])`, "gi");
-        close.lastIndex = i;
-        const c = close.exec(s);
-        const g = c ? s.indexOf(">", c.index) : -1;
-        i = g < 0 ? n : g + 1;
-      }
-      out += " ";
-    } else {
-      out += "<";
-      i = lt + 1;
-    }
-  }
-  return out;
-}
-
-export function snapshotText(body: Buffer): string {
-  return stripMarkup(body.toString("utf8"))
-    .replace(/&nbsp;/g, " ")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .replace(/\s+/g, " ")
-    .trim()
-    .normalize("NFC");
-}
-
 export function decide(raw: string, text: string, minConfidence = 0.8): Decision {
   let v: LlmVerdict;
   try {
@@ -118,7 +65,8 @@ export function decide(raw: string, text: string, minConfidence = 0.8): Decision
 }
 
 export type ResolverDeps = {
-  fetchSource: (url: string) => Promise<{ body: Buffer; finalUrl: string; fetchedAt: string }>;
+  // A missing status means 200.
+  fetchSource: (url: string, opts?: { allow404?: boolean }) => Promise<{ body: Buffer; finalUrl: string; fetchedAt: string; status?: number }>;
   llm: LlmClient;
   resolveOnChain: (marketPda: string, side: "yes" | "no") => Promise<string>;
   nowSec: () => number;
@@ -137,7 +85,7 @@ export class ResolveError extends Error {
 // Any other value is not trusted and the original send error is rethrown.
 const WINNING_SIDE: Record<number, "YES" | "NO"> = { 1: "YES", 2: "NO" };
 
-const inFlight = new Set<number>();
+const inFlight: Set<number> = ((globalThis as any).__rcInFlight ??= new Set<number>());
 export const MAX_RESOLVE_ATTEMPTS = 3;
 
 // Open and held markets can be (re)resolved, at most MAX_RESOLVE_ATTEMPTS times in total; callers must be admin-gated.
@@ -157,7 +105,7 @@ export async function resolveById(marketId: number, deps: ResolverDeps): Promise
   if (inFlight.has(marketId)) throw new ResolveError("NOT_OPEN", "resolve already in progress");
   inFlight.add(marketId);
   try {
-    updateMarket(marketId, { resolveAttempts: (m.resolveAttempts ?? 0) + 1 });
+    updateMarket(marketId, { resolveAttempts: (m.resolveAttempts ?? 0) + 1, lastAttemptAt: deps.nowSec() });
     return await resolveOpen(marketId, m, spec, deps);
   } finally {
     inFlight.delete(marketId);
@@ -176,6 +124,20 @@ async function resolveOpen(
     updateMarket(marketId, { status: "held" });
     return { decision: { action: "HOLD", reason }, txSig: null };
   }
+  const tpl = spec.template ? Template.safeParse(spec.template) : null;
+  if (tpl?.success) {
+    const t = tpl.data;
+    const { body, finalUrl, fetchedAt, status } = await deps.fetchSource(spec.sourceUrl, { allow404: t.kind === "release" });
+    const snapshotHash = saveSnapshot(body);
+    const { outcome, m: measurement } = evaluateTemplate(t, { status: status ?? 200, body, finalUrl });
+    const decision: Decision = outcome === "HOLD"
+      ? { action: "HOLD", reason: measurement.reason ?? "template hold" }
+      : { action: "RESOLVE", side: outcome === "YES" ? "yes" : "no" };
+    return finishResolve(marketId, m, deps, decision, {
+      marketId, specHash: m.specHash, sourceUrl: spec.sourceUrl, snapshotHash, fetchedAt, model: "deterministic",
+      promptHash: "", rawOutput: JSON.stringify(measurement), verdict: outcome,
+    });
+  }
   const { body, fetchedAt } = await deps.fetchSource(spec.sourceUrl);
   const snapshotHash = saveSnapshot(body);
   const text = snapshotText(body);
@@ -184,10 +146,20 @@ async function resolveOpen(
   const decision = decide(raw, text);
 
   const verdict = decision.action === "HOLD" ? "HOLD" : decision.side === "yes" ? "YES" : "NO";
-  const entry = {
+  return finishResolve(marketId, m, deps, decision, {
     marketId, specHash: m.specHash, sourceUrl: spec.sourceUrl, snapshotHash, fetchedAt, model: deps.llm.model,
     promptHash: createHash("sha256").update(prompt, "utf8").digest("hex"), rawOutput: raw, verdict,
-  } as const;
+  });
+}
+
+// Shared by the LLM and deterministic paths: audit the verdict, HOLD or resolve on chain, recover from a send error via readState.
+async function finishResolve(
+  marketId: number, m: NonNullable<ReturnType<typeof getMarket>>, deps: ResolverDeps, decision: Decision,
+  entry: Readonly<{
+    marketId: number; specHash: string; sourceUrl: string; snapshotHash: string; fetchedAt: string; model: string;
+    promptHash: string; rawOutput: string; verdict: "YES" | "NO" | "HOLD";
+  }>,
+): Promise<{ decision: Decision; txSig: string | null }> {
   appendAudit({ ...entry, kind: "verdict", txSig: null }, deps.auditFile);
 
   if (decision.action === "HOLD") {
@@ -197,7 +169,7 @@ async function resolveOpen(
   try {
     const txSig = await deps.resolveOnChain(m.marketPda, decision.side);
     appendAudit({ ...entry, kind: "tx", txSig }, deps.auditFile);
-    updateMarket(marketId, { status: "resolved", verdict: verdict as "YES" | "NO", resolveSig: txSig });
+    updateMarket(marketId, { status: "resolved", verdict: entry.verdict as "YES" | "NO", resolveSig: txSig });
     return { decision, txSig };
   } catch (e: any) {
     const error = String(e?.message ?? e).split("\n")[0];

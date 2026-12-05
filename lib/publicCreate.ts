@@ -1,3 +1,6 @@
+import { autoConfig } from "./autoResolve";
+import type { PendingCreate } from "./store";
+
 export type PublicConfig = {
   enabled: boolean;
   cap: number;
@@ -5,6 +8,8 @@ export type PublicConfig = {
   maxDeadlineDays: number;
   minSolLamports: number;
   minUsdcMicro: bigint;
+  dailyCap: number;
+  adminReserved: number;
 };
 
 const num = (v: string | undefined, def: number): number => {
@@ -22,12 +27,35 @@ export function publicConfig(env: NodeJS.ProcessEnv = process.env): PublicConfig
     maxDeadlineDays: num(env.PUBLIC_MAX_DEADLINE_DAYS, 30) || 30,
     minSolLamports: Math.round(num(env.MIN_SERVER_SOL, 0.1) * 1e9),
     minUsdcMicro: BigInt(Math.round(num(env.MIN_SERVER_USDC, 60) * 1e6)),
+    dailyCap: Math.floor(num(env.PUBLIC_DAILY_CAP, 4)),
+    adminReserved: Math.floor(num(env.ADMIN_RESERVED_MARKETS, 2)),
   };
 }
 
-export function createConfigView(records: { createdBy?: string }[], env: NodeJS.ProcessEnv = process.env) {
-  const { enabled, cap, perIpDaily, maxDeadlineDays } = publicConfig(env);
-  return { enabled, cap, used: records.filter((r) => r.createdBy === "public").length, perIpDaily, maxDeadlineDays };
+const DAY_SEC = 86400;
+
+// Public markets created in the last 24h: records with a parsable createdAt plus pending (possibly orphaned) creates.
+export function publicWindow(
+  records: { createdBy?: string; createdAt?: string }[], pending: PendingCreate[], nowSec: number,
+): { count: number; oldest: number | null } {
+  const ts = [
+    ...records.filter((r) => r.createdBy === "public").map((r) => Date.parse(r.createdAt ?? "") / 1000),
+    ...pending.filter((p) => p.createdBy === "public").map((p) => p.at),
+  ].filter((t) => Number.isFinite(t) && nowSec - t < DAY_SEC);
+  return { count: ts.length, oldest: ts.length ? Math.min(...ts) : null };
+}
+
+export function createConfigView(
+  records: { createdBy?: string; createdAt?: string }[], env: NodeJS.ProcessEnv = process.env,
+  nowSec = Math.floor(Date.now() / 1000), pending: PendingCreate[] = [],
+) {
+  const { enabled, cap, perIpDaily, maxDeadlineDays, dailyCap, adminReserved } = publicConfig(env);
+  const w = publicWindow(records, pending, nowSec);
+  const used = records.filter((r) => r.createdBy === "public").length + pending.filter((p) => p.createdBy === "public").length;
+  return {
+    enabled, cap, used, perIpDaily, maxDeadlineDays, autoResolve: autoConfig(env).enabled,
+    dailyCap, usedToday: w.count, dailyResetAt: w.oldest === null ? null : Math.floor(w.oldest) + DAY_SEC, adminReserved,
+  };
 }
 
 const DAY_MS = 24 * 3600 * 1000;

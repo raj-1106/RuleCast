@@ -34,12 +34,14 @@ export interface SafeFetchOpts {
   isBlocked?: (ip: string) => boolean;
   /** Checked on the initial URL and every redirect target before it is fetched. */
   allowHost?: (url: string) => boolean;
+  /** A final (non-redirect) 404 returns its body instead of throwing. */
+  allow404?: boolean;
 }
 
 export async function safeFetch(
   url: string,
   opts: SafeFetchOpts = {},
-): Promise<{ body: Buffer; finalUrl: string; fetchedAt: string }> {
+): Promise<{ body: Buffer; finalUrl: string; fetchedAt: string; status: number }> {
   const { maxBytes = 2 * 1024 * 1024, timeoutMs = 10_000, maxRedirects = 3 } = opts;
   const baseLookup = (opts.lookup ?? dns.lookup) as (...a: any[]) => void;
   const isBlocked = opts.isBlocked ?? isBlockedIp;
@@ -99,7 +101,7 @@ export async function safeFetch(
       current = new URL(res.location, current);
       continue;
     }
-    if (res.status < 200 || res.status >= 300) throw new Error(`HTTP ${res.status}`);
-    return { body: res.body, finalUrl: current.toString(), fetchedAt: new Date().toISOString() };
+    if ((res.status < 200 || res.status >= 300) && !(opts.allow404 && res.status === 404)) throw new Error(`HTTP ${res.status}`);
+    return { body: res.body, finalUrl: current.toString(), fetchedAt: new Date().toISOString(), status: res.status };
   }
 }

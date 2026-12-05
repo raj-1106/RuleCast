@@ -12,6 +12,7 @@ export type GlobalStats = {
   volumeMicro: number;
   feesMicro: number;
   feesApprox: true;
+  leaders: { wallet: string; trades: number; volumeMicro: number; markets: number }[];
   truncatedMarkets: number;
   failedMarkets: number;
   cachedAt: number;
@@ -23,6 +24,14 @@ const TTL_MS = 60_000;
 export function aggregateGlobal(records: MarketRecord[], per: (MarketStats | null)[]): Omit<GlobalStats, "cachedAt"> {
   const ok = per.filter((s): s is MarketStats => !!s);
   const count = (st: MarketRecord["status"]) => records.filter((r) => r.status === st).length;
+  const lead = new Map<string, { wallet: string; trades: number; volumeMicro: number; markets: number }>();
+  for (const w of ok.flatMap((s) => s.byWallet)) {
+    const e = lead.get(w.wallet) ?? { wallet: w.wallet, trades: 0, volumeMicro: 0, markets: 0 };
+    e.trades += w.trades;
+    e.volumeMicro += w.volumeMicro;
+    e.markets++;
+    lead.set(w.wallet, e);
+  }
   return {
     network: "devnet",
     unit: "mUSDC",
@@ -32,6 +41,7 @@ export function aggregateGlobal(records: MarketRecord[], per: (MarketStats | nul
     volumeMicro: ok.reduce((a, s) => a + s.volumeMicro, 0),
     feesMicro: ok.reduce((a, s) => a + s.feesMicro, 0),
     feesApprox: true,
+    leaders: [...lead.values()].sort((a, b) => b.volumeMicro - a.volumeMicro).slice(0, 10),
     truncatedMarkets: ok.filter((s) => s.truncated).length,
     failedMarkets: per.length - ok.length,
   };
@@ -81,7 +91,10 @@ export function getGlobalStats(deps: Deps = {}): Promise<GlobalStats> {
     (inflight ??= compute(deps, now)
       .then((value) => {
         // a refresh where every scanned market failed must not replace a good cached value with zeros
-        if (cache && value.markets.scanned > 0 && value.failedMarkets === value.markets.scanned) throw new Error("all market scans failed");
+        if (value.markets.scanned > 0 && value.failedMarkets === value.markets.scanned) {
+          if (cache) throw new Error("all market scans failed");
+          return value; // nothing good to keep: serve it uncached so the next call retries
+        }
         return (cache = { at: now(), value }), value;
       })
       .finally(() => (inflight = undefined)));
@@ -91,4 +104,11 @@ export function getGlobalStats(deps: Deps = {}): Promise<GlobalStats> {
     return Promise.resolve(cache.value);
   }
   return refresh();
+}
+
+// Never awaits a scan: returns the cached value (possibly stale) or null, starting a background refresh when it is missing or stale.
+export function peekGlobalStats(deps: Deps = {}): GlobalStats | null {
+  const now = deps.now ?? Date.now;
+  if (!cache || now() - cache.at >= TTL_MS) getGlobalStats(deps).catch(() => {});
+  return cache?.value ?? null;
 }

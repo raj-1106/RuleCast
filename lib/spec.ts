@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { canonicalJson } from "./canonical";
 import { isAllowedSourceHost } from "./sources";
+import { Template } from "./templates";
 
 export { canonicalJson, buildName } from "./canonical";
 
@@ -13,6 +14,7 @@ export const StoredSpec = z.strictObject({
   resolvesNoIf: z.string().min(1),
   sourceUrl: z.httpUrl(),
   deadline: z.number().int().positive(),
+  template: Template.optional(),
 });
 
 // New specs must use an allowed source host (env read at call time).
@@ -59,7 +61,8 @@ export function rewriteTemporal<T extends Pick<MarketSpec, "question" | "resolve
 }
 
 export function canonicalize(spec: MarketSpec): string {
-  return canonicalJson(spec);
+  // canonicalJson keeps undefined keys; drop them so legacy specs hash as before
+  return canonicalJson(Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined)));
 }
 
 export function hashSpec(spec: MarketSpec): string {

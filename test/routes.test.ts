@@ -99,3 +99,41 @@ test("markets POST: past deadline is a 400 deadline field error before any chain
     assert.match(j.issues[0].message, /future/);
   }
 });
+
+test("markets GET: invalid id 400, unknown 404, missing spec 500", async () => {
+  const { GET } = await import("../app/api/markets/[id]/route");
+  const get = (id: string) => GET(new Request("http://x/"), ctx(id));
+  assert.equal((await get("abc")).status, 400);
+  assert.equal((await get("987654")).status, 404);
+  saveMarket({ marketId: 701, marketPda: "pda701", specHash: "ab".repeat(32), name: "n", createSig: "s", status: "open", createdAt: "2026-01-01T00:00:00Z" });
+  const r = await get("701");
+  assert.equal(r.status, 500);
+  assert.equal((await r.json()).error, "spec missing");
+});
+
+test("snapshots GET: bad hash 400, missing 404, hit 200 with hardened headers", async () => {
+  const { GET } = await import("../app/api/snapshots/[hash]/route");
+  const { saveSnapshot } = await import("../lib/store");
+  const get = (h: string) => GET(new Request("http://x/"), { params: Promise.resolve({ hash: h }) });
+  assert.equal((await get("../etc/passwd")).status, 400);
+  assert.equal((await get("ab".repeat(31))).status, 400);
+  assert.equal((await get("AB".repeat(32))).status, 400);
+  assert.equal((await get("ab".repeat(32))).status, 404);
+  const hash = saveSnapshot(Buffer.from("<script>alert(1)</script>"));
+  const r = await get(hash);
+  assert.equal(r.status, 200);
+  assert.equal(await r.text(), "<script>alert(1)</script>");
+  assert.deepEqual(
+    ["content-type", "x-content-type-options", "content-disposition", "content-security-policy", "cache-control"].map((h) => r.headers.get(h)),
+    ["application/octet-stream", "nosniff", "attachment", "sandbox", "public, max-age=31536000, immutable"],
+  );
+});
+
+test("price GET: invalid or missing coin is 400 without any fetch", async () => {
+  const { GET } = await import("../app/api/price/route");
+  for (const q of ["", "?coin=dogecoin", "?coin=__proto__"]) {
+    const r = await GET(new Request(`http://x/api/price${q}`));
+    assert.equal(r.status, 400);
+    assert.deepEqual(await r.json(), { error: "invalid coin" });
+  }
+});

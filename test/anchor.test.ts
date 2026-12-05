@@ -202,3 +202,16 @@ test("signerFromKey returns undefined for a garbage or missing key, the pubkey f
   const kp = Keypair.generate();
   assert.equal(signerFromKey(bs58.encode(kp.secretKey)), kp.publicKey.toBase58());
 });
+
+test("concurrent calls with the same head send once", async () => {
+  const { auditFile, file } = setup(2);
+  let sends = 0;
+  const send = async () => (sends++, await new Promise((r) => setTimeout(r, 20)), "SIGC");
+  const [a, b] = await Promise.all([
+    anchorAuditHead({ marketId: 1, auditFile, file, env: on, send }),
+    anchorAuditHead({ marketId: 2, auditFile, file, env: on, send }),
+  ]);
+  assert.equal(sends, 1);
+  assert.equal(readAnchors(file).length, 1);
+  assert.equal([a, b].filter(Boolean).length, 1);
+});
