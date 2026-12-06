@@ -193,6 +193,9 @@ export default function VerifyPanel({ view }: { view: MarketView }) {
           ))}
         </ol>
       )}
+      <p className="muted" style={wrap}>
+        Or verify offline from the repo: <code>node node_modules/tsx/dist/cli.mjs scripts/verify-audit.ts --anchor</code> (optional first argument: path to an audit log file).
+      </p>
       <p className="muted">
         {verified?.snapshotHash && <><a href={`/api/snapshots/${verified.snapshotHash}`} download>Download snapshot</a> · </>}<a href={`/specs/${verified?.specHash ?? record.specHash}.json`} target="_blank" rel="noopener noreferrer">Spec JSON<span className="sr-only"> (opens in new tab)</span></a> · <a href="/api/audit/raw" target="_blank" rel="noopener noreferrer">Audit log<span className="sr-only"> (opens in new tab)</span></a>
       </p>
