@@ -129,6 +129,24 @@ export default function Home() {
         </p>
       </section>
 
+      <section aria-labelledby="sol-h" id="why-solana">
+        <p className="eyebrow">Under the hood</p>
+        <h2 id="sol-h">Why Solana</h2>
+        <div className="why why--3">
+          {[
+            { t: "Rules readable on-chain", p: "The market name on Solana ends with the first 12 hex characters of the spec hash. Anyone can read the market account and check it against the public spec file." },
+            { t: "Cheap, fast trades", p: "Trades and claims are signed in your browser and sent straight to the pm-AMM program, with no custodian. They confirm in seconds, and a network fee is a fraction of a cent, so a small market is worth opening." },
+            { t: "Settlement on-chain", p: "Resolution, outcome tokens and claims all run through the pm-AMM program. The audit log head can also be written to Solana as a memo transaction, about 5,000 lamports each, when anchoring is enabled." },
+          ].map((w, i) => (
+            <div key={w.t} className="why-item">
+              <span className="mono" aria-hidden>0{i + 1}</span>
+              <h3>{w.t}</h3>
+              <p>{w.p}</p>
+            </div>
+          ))}
+        </div>
+      </section>
+
       <section aria-labelledby="limits-h" id="limits">
         <h2 id="limits-h">Before you trade</h2>
         <div className="note note--flush">
