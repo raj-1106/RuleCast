@@ -11,7 +11,7 @@ const steps = [
   { t: "Paste a post", p: "Paste a tweet or article into RuleCast." },
   { t: "Get a spec", p: "Gemini drafts a market spec: a question, the rules for YES and NO, a named source and a deadline. The spec is hashed into the market name. You can edit the draft before creating the market." },
   { t: "Trade on pm-AMM", p: "The market is created on pm-AMM devnet. Anyone can trade YES or NO, with a one-tap devnet burner wallet or by connecting their own." },
-  { t: "Resolve and claim", p: "After the deadline, the operator runs the resolver: an LLM reads the named source and must quote it word for word. If the quote isn't found in the source, the market is held instead of resolved. Every decision goes into a public, hash-chained audit log. Winners claim." },
+  { t: "Resolve and claim", p: "After the deadline, the resolver runs automatically (the operator can also trigger it). Price, GitHub stars and release markets are settled by a fixed comparison; others use an LLM that reads the named source and must quote it word for word. If the quote isn't found in the source, the market is held instead of resolved. Every decision goes into a public, hash-chained audit log. Winners claim." },
 ];
 
 const trust = [
