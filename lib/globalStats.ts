@@ -56,6 +56,8 @@ type Deps = {
 
 let cache: { at: number; value: GlobalStats } | undefined;
 let inflight: Promise<GlobalStats> | undefined;
+// last successful per-market scan, so one flaky RPC call does not drop that market from the totals
+const lastGood = new Map<string, MarketStats>();
 
 async function compute(deps: Deps, now: () => number): Promise<GlobalStats> {
   const records = (deps.list ?? listMarkets)();
@@ -72,9 +74,11 @@ async function compute(deps: Deps, now: () => number): Promise<GlobalStats> {
   for (const r of newest) {
     try {
       if (!creator) throw new Error("no creator");
-      per.push(await stats(r.marketPda, creator));
+      const s = await stats(r.marketPda, creator);
+      lastGood.set(r.marketPda, s);
+      per.push(s);
     } catch {
-      per.push(null);
+      per.push(lastGood.get(r.marketPda) ?? null);
     }
   }
   return { ...aggregateGlobal(records, per), cachedAt: now() };
@@ -82,6 +86,7 @@ async function compute(deps: Deps, now: () => number): Promise<GlobalStats> {
 
 export function resetGlobalStatsCache() {
   cache = undefined;
+  lastGood.clear();
 }
 
 // Stale-while-revalidate: a cached value older than the TTL is returned at once while one background refresh runs.

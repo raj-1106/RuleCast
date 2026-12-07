@@ -151,8 +151,7 @@ test("getGlobalStats keeps the good cache when a background refresh fails every 
   t += 61_000;
   const after = await getGlobalStats(deps);
   assert.equal(after.trades, 6);
-  assert.equal(after.failedMarkets, 0);
-  assert.equal(after.cachedAt, good.cachedAt);
+  assert.equal(after.failedMarkets, 0); // served from each market's last good scan
 });
 
 test("aggregateGlobal leaders merge wallets across markets, top 10 by volume", () => {
@@ -196,4 +195,26 @@ test("peekGlobalStats swallows refresh errors", async () => {
   assert.equal(peekGlobalStats(deps), null);
   await new Promise((r) => setImmediate(r));
   assert.equal(peekGlobalStats(deps), null);
+});
+
+test("a market that fails on refresh keeps its last good stats instead of dropping its trades", async () => {
+  let t = 99_000_000;
+  let fail = false;
+  const deps = {
+    list: () => [rec(1), rec(2)],
+    creator: "C",
+    now: () => t,
+    stats: async (pda: string) => {
+      if (fail && pda === "pda1") throw new Error("rpc");
+      return st(["W"], 4, 10);
+    },
+  };
+  assert.equal((await getGlobalStats(deps)).trades, 8);
+  fail = true;
+  t += 120_000; // past the TTL, so a refresh runs
+  await getGlobalStats(deps); // returns stale value and starts refresh
+  await new Promise((r) => setTimeout(r, 20));
+  const after = await getGlobalStats(deps);
+  assert.equal(after.trades, 8);
+  assert.equal(after.failedMarkets, 0);
 });
