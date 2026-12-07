@@ -10,11 +10,11 @@ import { templateSpec } from "../lib/templates";
 import { assertFreshSet, buildSeedPlan, dryRun, estimateCost, parseArgs, summaryTable, withSeedLock } from "../scripts/seed";
 
 const NOW = 1_800_000_000;
-const opts = { btcThreshold: 100_000 };
+const opts = { btcThreshold: 126_080 };
 
 test("plan: every item passes MarketSpec, temporalIssue and deadlineIssue at 390s+", () => {
   const plan = buildSeedPlan(NOW, opts);
-  assert.equal(plan.length, 7);
+  assert.equal(plan.length, 8);
   assert.equal(new Set(plan.map((p) => p.key)).size, plan.length);
   for (const it of plan) {
     assert.ok(MarketSpec.safeParse(it.spec).success, it.key);
@@ -25,10 +25,10 @@ test("plan: every item passes MarketSpec, temporalIssue and deadlineIssue at 390
   }
 });
 
-test("plan: template items equal templateSpec output; one LLM item with no template", () => {
+test("plan: template items equal templateSpec output; four LLM items with no template", () => {
   const plan = buildSeedPlan(NOW, opts);
   const llm = plan.filter((p) => p.kind === "llm");
-  assert.equal(llm.length, 1);
+  assert.equal(llm.length, 4);
   assert.equal(llm[0].spec.template, undefined);
   for (const it of plan.filter((p) => p.kind !== "llm")) {
     assert.ok(it.spec.template, it.key);
@@ -37,7 +37,7 @@ test("plan: template items equal templateSpec output; one LLM item with no templ
 });
 
 test("plan: btc threshold option is used by the short price market", () => {
-  const a = buildSeedPlan(NOW, { btcThreshold: 123_400 }).find((p) => p.key === "btc-short")!;
+  const a = buildSeedPlan(NOW, { btcThreshold: 123_400 }).find((p) => p.key === "btc-ath")!;
   assert.equal((a.spec.template as any).threshold, 123_400);
 });
 
@@ -48,10 +48,10 @@ test("--count limits the plan", () => {
 test("estimateCost math", () => {
   const plan = buildSeedPlan(NOW, opts);
   const c = estimateCost(plan);
-  assert.equal(c.usdc, 7 * 50);
-  assert.equal(c.sol, 7 * 0.05 + (7 * 5000) / 1e9);
+  assert.equal(c.usdc, 8 * 50);
+  assert.equal(c.sol, 8 * 0.05 + (8 * 5000) / 1e9);
   assert.equal(c.geminiCalls, 6); // 3 resolve attempts x (1 call + 1 retry)
-  assert.deepEqual(estimateCost(plan.filter((p) => p.kind !== "llm")), { usdc: 300, sol: 6 * 0.05 + (6 * 5000) / 1e9, geminiCalls: 0 });
+  assert.deepEqual(estimateCost(plan.filter((p) => p.kind !== "llm")), { usdc: 200, sol: 4 * 0.05 + (4 * 5000) / 1e9, geminiCalls: 0 });
 });
 
 const OFF = "--server-auto-resolve-off";
@@ -127,8 +127,8 @@ test("dry-run makes no network calls", () => {
     dryRun(buildSeedPlan(NOW, opts), (s) => lines.push(s));
     const out = lines.join("\n");
     assert.match(out, /dry-run/i);
-    assert.match(out, /0\.350035 SOL/);
-    assert.match(out, /350 mUSDC/);
+    assert.match(out, /0\.400040 SOL/);
+    assert.match(out, /400 mUSDC/);
     assert.equal(f.mock.callCount(), 0);
     assert.equal(h.mock.callCount(), 0);
     assert.equal(p.mock.callCount(), 0);

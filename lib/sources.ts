@@ -1,6 +1,6 @@
 export const DEFAULT_SOURCE_HOSTS = [
   "github.com", "raw.githubusercontent.com", "gist.githubusercontent.com", "api.coingecko.com",
-  "hermes.pyth.network", "apnews.com", "bbc.com", "bbc.co.uk", "coindesk.com", "theblock.co",
+  "hermes.pyth.network", "apnews.com", "bbc.com", "bbc.co.uk", "coindesk.com", "theblock.co", "messivsronaldo.app",
 ];
 
 // ALLOWED_SOURCE_HOSTS is a comma-separated hostname list; unset/blank means the defaults.

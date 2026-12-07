@@ -9,6 +9,8 @@ import type { AnchorRecord } from "@/lib/anchor";
 import { ExtLink, StatusPill, short, splitName } from "@/components/shared";
 import StatsPanel from "@/components/StatsPanel";
 import TradePanel from "@/components/TradePanel";
+import PoolPanel from "@/components/PoolPanel";
+import LiquidityPanel from "@/components/LiquidityPanel";
 import ResolvePanel from "@/components/ResolvePanel";
 import VerifyPanel from "@/components/VerifyPanel";
 import ShareButton from "@/components/ShareButton";
@@ -148,6 +150,10 @@ export default function MarketClient({ marketId, initial }: { marketId: number; 
         </section>
 
         <TradePanel view={view} onTraded={() => (load(), setStatsKey((k) => k + 1))} />
+
+        <PoolPanel view={view} refreshKey={statsKey} />
+
+        {record.status === "open" && <LiquidityPanel view={view} onDeposited={() => (load(), setStatsKey((k) => k + 1))} />}
 
         <section className="slip rules" aria-labelledby="rules-h">
           <h2 id="rules-h">Rules</h2>

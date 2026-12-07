@@ -33,7 +33,7 @@ export const FAUCET_URL = "https://pm-amm-devnet.vercel.app/api/faucet";
 const MIN = 60;
 const DAY = 86400;
 const MIN_LEAD_SEC = 390;
-const BTC_PLACEHOLDER = 100_000;
+const BTC_ATH = 126_080; // CoinGecko all-time high, 2025-10-06
 const USDC_PER_MARKET = 50;
 const SOL_PER_MARKET = 0.05;
 const RESOLVE_FEE_SOL = 5000 / 1e9;
@@ -51,9 +51,37 @@ export type SeedOpts = { btcThreshold?: number; count?: number };
 // Thresholds below are static guesses (no network at plan time): bitcoin 1000 and agave 500 stars are far below any
 // plausible live value, the ETH and SOL ones are only for open markets and need not be exact.
 const DEFS: { key: string; expect: SeedItem["expect"]; offset: number; make: (deadline: number, o: SeedOpts) => MarketSpec & { template?: Template }; geminiCalls?: number }[] = [
-  { key: "btc-short", expect: "open", offset: 7 * MIN, make: (d, o) => templateSpec({ kind: "price", coin: "bitcoin", vs: "usd", threshold: o.btcThreshold ?? BTC_PLACEHOLDER }, d) },
-  { key: "btc-yes", expect: "YES", offset: 7 * MIN, make: (d) => templateSpec({ kind: "price", coin: "bitcoin", vs: "usd", threshold: 1000 }, d) },
-  { key: "btc-no", expect: "NO", offset: 7 * MIN, make: (d) => templateSpec({ kind: "price", coin: "bitcoin", vs: "usd", threshold: 10_000_000 }, d) },
+  {
+    key: "gambhir", expect: "open", offset: 28 * DAY,
+    make: (d) => ({
+      question: "As of the deadline, does the BBC Sport cricket page report that Gautam Gambhir has resigned as India head coach?",
+      resolvesYesIf: "As of the deadline, the page reports that Gautam Gambhir has resigned as India head coach.",
+      resolvesNoIf: "As of the deadline, the page does not report that Gautam Gambhir has resigned as India head coach.",
+      sourceUrl: "https://www.bbc.com/sport/cricket",
+      deadline: d,
+    }),
+  },
+  {
+    key: "rohit", expect: "open", offset: 28 * DAY,
+    make: (d) => ({
+      question: "As of the deadline, does the BBC Sport cricket page report that Rohit Sharma has been named India captain for the 2027 Cricket World Cup?",
+      resolvesYesIf: "As of the deadline, the page reports that Rohit Sharma has been named India captain for the 2027 Cricket World Cup.",
+      resolvesNoIf: "As of the deadline, the page does not report that Rohit Sharma has been named India captain for the 2027 Cricket World Cup.",
+      sourceUrl: "https://www.bbc.com/sport/cricket",
+      deadline: d,
+    }),
+  },
+  {
+    key: "messi-ronaldo", expect: "open", offset: 14 * DAY,
+    make: (d) => ({
+      question: "As of the deadline, does messivsronaldo.app show Lionel Messi with more goals than Cristiano Ronaldo in 2026?",
+      resolvesYesIf: "As of the deadline, the page shows Lionel Messi with more 2026 calendar-year goals than Cristiano Ronaldo.",
+      resolvesNoIf: "As of the deadline, the page shows Lionel Messi with the same or fewer 2026 calendar-year goals than Cristiano Ronaldo.",
+      sourceUrl: "https://www.messivsronaldo.app/",
+      deadline: d,
+    }),
+  },
+  { key: "btc-ath", expect: "NO", offset: 7 * MIN, make: (d, o) => templateSpec({ kind: "price", coin: "bitcoin", vs: "usd", threshold: o.btcThreshold ?? BTC_ATH }, d) },
   { key: "agave-stars", expect: "YES", offset: 8 * MIN, make: (d) => templateSpec({ kind: "stars", owner: "anza-xyz", repo: "agave", threshold: 500 }, d) },
   {
     // The README does not state a validator count, so the LLM must answer UNCLEAR and the market is HELD ("Under review").
@@ -139,7 +167,7 @@ export function dryRun(plan: SeedItem[], log: (s: string) => void = console.log,
     log(`    ${it.spec.question}`);
     log(`    source ${it.spec.sourceUrl}${it.geminiCalls ? ` (LLM, up to ${it.geminiCalls} Gemini calls)` : ""}`);
   }
-  if (btcFromLive && plan.some((p) => p.key === "btc-short")) log(`btc-short threshold is a placeholder (${BTC_PLACEHOLDER}); --execute fetches the live price once unless --btc-threshold is given`);
+  if (btcFromLive && plan.some((p) => p.key === "btc-short")) log(`btc-short threshold is a placeholder (${BTC_ATH}); --execute fetches the live price once unless --btc-threshold is given`);
   log(`markets ${plan.length}, cost estimate: ${cost.usdc} mUSDC, ${cost.sol.toFixed(6)} SOL, ${cost.geminiCalls} Gemini calls`);
   log(`server wallet must hold at least ${cost.usdc + Number(cfg.minUsdcMicro) / 1e6} mUSDC and ${(cost.sol + cfg.minSolLamports / 1e9).toFixed(6)} SOL (estimate plus MIN_SERVER_USDC / MIN_SERVER_SOL)`);
 }
