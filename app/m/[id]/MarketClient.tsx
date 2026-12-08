@@ -139,9 +139,18 @@ export default function MarketClient({ marketId, initial }: { marketId: number; 
         </header>
 
         <section className="prob" aria-label="Probability">
-          <div className="prob__num">{yes ?? "--"}{yes != null && <small>%</small>}</div>
-          <p className="prob__caption">{yes == null ? "Price unavailable right now." : "chance YES, implied by the pm-AMM price"}</p>
-          {yes != null && (
+          {record.status === "resolved" && record.verdict ? (
+            <>
+              <div className="prob__num">{record.verdict}</div>
+              <p className="prob__caption">Resolved {record.verdict}. Winners can claim.</p>
+            </>
+          ) : (
+            <>
+              <div className="prob__num">{yes ?? "--"}{yes != null && <small>%</small>}</div>
+              <p className="prob__caption">{yes == null ? "Price unavailable right now." : "chance YES, implied by the pm-AMM price"}</p>
+            </>
+          )}
+          {yes != null && record.status !== "resolved" && (
             <>
               <div className="prob__bar" role="img" aria-label={`YES ${yes} cents, NO ${100 - yes} cents`}><div className="prob__yes" style={{ width: `${yes}%` }} /></div>
               <div className="prob__labels"><span>YES {price!.toFixed(2)} USDC</span><span>NO {(1 - price!).toFixed(2)} USDC</span></div>

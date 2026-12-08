@@ -23,7 +23,7 @@ export default function LiveNumbers({ initial }: { initial?: GlobalStats }) {
       <div className="stats">
         <div className="stat"><div className="stat__label">Markets</div><div className="stat__value" suppressHydrationWarning>{s.markets.total.toLocaleString()}</div></div>
         <div className="stat"><div className="stat__label">Trades</div><div className="stat__value" suppressHydrationWarning>{s.trades.toLocaleString()}</div></div>
-        <div className="stat"><div className="stat__label">Wallets</div><div className="stat__value" suppressHydrationWarning>{s.uniqueWallets.toLocaleString()}</div></div>
+        <div className="stat"><div className="stat__label">Test wallets</div><div className="stat__value" suppressHydrationWarning>{s.uniqueWallets.toLocaleString()}</div></div>
         <div className="stat"><div className="stat__label">Volume</div><div className="stat__value" suppressHydrationWarning>{usdc(s.volumeMicro)}</div><div className="stat__unit">mUSDC</div></div>
       </div>
       <div className="section-head">

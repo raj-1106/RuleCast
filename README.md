@@ -9,7 +9,7 @@ The live instance runs on Solana devnet with mock USDC. There is no real value.
 ## How it works
 
 1. Paste a tweet or article.
-2. Gemini drafts a spec: a question, YES and NO rules, a source URL and a deadline. The source must be on a host allowlist. Defaults: github.com, raw.githubusercontent.com, gist.githubusercontent.com, api.coingecko.com, hermes.pyth.network, apnews.com, bbc.com, bbc.co.uk, coindesk.com, theblock.co. Set your own with `ALLOWED_SOURCE_HOSTS`. X/Twitter is not used as a source. The deadline must be at least 6 minutes ahead.
+2. Gemini drafts a spec: a question, YES and NO rules, a source URL and a deadline. The source must be on a host allowlist. Defaults: github.com, raw.githubusercontent.com, gist.githubusercontent.com, api.coingecko.com, hermes.pyth.network, apnews.com, bbc.com, bbc.co.uk, coindesk.com, theblock.co, messivsronaldo.app. Set your own with `ALLOWED_SOURCE_HOSTS`. X/Twitter is not used as a source. The deadline must be at least 6 minutes ahead.
 3. The spec is canonicalized (sorted keys, NFC) and hashed with SHA-256. The first 12 hex characters of the hash go into the on-chain market name. The full spec is served at `/specs/<hash>.json`.
 4. The server wallet creates the market on pm-AMM on Solana devnet. Public creation is opt-in (`PUBLIC_CREATION=1`) and capped (see Public creation below). Admin creation (bearer `ADMIN_TOKEN`) bypasses the public caps and the funds reserve, and resolving is admin-only. Viewing and trading are public. Users trade YES or NO from their own wallets or a devnet burner wallet.
 5. After the deadline, auto-resolve runs the resolver by default (set `AUTO_RESOLVE=0` to turn it off), and the admin can trigger a final manual attempt (`POST /api/resolve/:id`). It fetches the source with an SSRF-guarded fetcher: the allowlist is enforced on redirects, private IPs are blocked, the body is capped at 2 MiB, the timeout is 10 s, and at most 3 redirects are followed. The LLM must return a verdict, a confidence and a quote. The market resolves YES or NO only if the quote is at least 20 characters, confidence is at least 0.8, and the quote appears verbatim (after whitespace and NFC normalization) in the fetched snapshot. Otherwise the market is held. A held or open market can be retried, up to 3 attempts in total.
@@ -39,6 +39,20 @@ One flow: a maintainer asks "Will repo X have release v2.0 published as of Dec 3
 - Users swap YES or NO against the pool. Quotes and the slippage-bounded minimum output are computed in the browser from pool state (`lib/quote.ts`, `components/TradePanel.tsx`). The quote scales liquidity with the time left to `endTs` (`lib/quote.ts:10-14`).
 - The swap fee is 2% on the USDC leg, split 50% protocol and 50% market creator. YES<->NO swaps are free (`node_modules/@pm-amm/sdk/llms.txt:18`).
 - Winners call `claimWinnings` after resolution.
+- Each open market page has a Pool panel (reserves, YES price, effective liquidity, total LP shares, and the price impact of a 10 USDC YES buy) and an "Add liquidity" form that calls `depositLiquidity` (`lib/liquidity.ts`, `components/PoolPanel.tsx`, `components/LiquidityPanel.tsx`). Withdrawing liquidity is not built.
+
+## Why Solana
+
+- The market name ends with the first 12 hex characters of the spec hash, so anyone can read the market account and check it against the public spec file.
+- Trades and claims are signed in the browser and sent straight to the pm-AMM program, with no custodian. A network fee is a fraction of a cent.
+- Resolution, outcome tokens and claims run through the pm-AMM program. With `ANCHOR_AUDIT=1` the audit log head is also written to Solana as a memo transaction.
+
+## Devnet results (as of Dec 7, 2026)
+
+- 10 markets, 4 resolved. Counted on the pm-AMM program across those markets: 10 `InitializeMarket`, 11 `DepositLiquidity`, 29 `Swap`, 4 `ResolveMarket`, 1 `ClaimWinnings`, plus 3 memo anchors of the audit head.
+- 3 unique wallets, 29 trades, about 784 mUSDC of volume. These wallets are one team key and two wallets funded by the team for testers. They are not independent users.
+- The full create, trade, resolve and claim loop has run on-chain once, on market 102320544441688. That market was created before the "as of the deadline" wording rule below, so it would be rejected today.
+- Template markets (price, GitHub stars) resolved automatically without the LLM. One resolver key signs every resolution.
 
 Devnet details:
 
@@ -51,7 +65,7 @@ Devnet details:
 - The resolver is centralized: the server wallet resolves on-chain.
 - The audit log is tamper-evident, not trustless. It shows that history changed, not that the resolver judged correctly. Check the hash chain with `npm run verify-audit`.
 - With `ANCHOR_AUDIT=1` the audit head is also written to Solana in a memo tx. Check it with `npm run verify-audit -- --anchor`.
-- The decision gate requires a verbatim quote of at least 20 characters from the fetched source. It checks only that the quote exists in the source. It does not prove the quote supports the verdict.
+- The decision gate requires a verbatim quote of at least 20 characters from the fetched source. It checks only that the quote exists in the source. It does not prove the quote supports the verdict. Known failure: market 8183824035771 (Agave README validator count) resolved NO on a quote that does not support NO.
 - Low confidence or UNCLEAR results go to HOLD.
 - The resolver prompt gets the deadline and the fetch time. Questions must be phrased "as of the deadline", because one snapshot is fetched after the deadline. Drafts using "before/by the deadline" or "at any point" are rejected.
 - Devnet only. The app server refuses any RPC other than api.devnet.solana.com (lib/pmamm.ts). scripts/spike.ts uses a weaker substring check, so only point it at devnet.
@@ -149,7 +163,9 @@ The live instance runs the Next.js production build as a systemd service behind 
 - A shared store and rate limiter so more than one instance can run.
 - Mainnet only after an audit.
 
-Demo video: [placeholder, link to be added]
+Pitch video: [add link]
+
+Technical video: [add link]
 
 ## License
 

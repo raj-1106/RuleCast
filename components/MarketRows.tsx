@@ -82,10 +82,10 @@ export default function MarketRows({ limit, compact }: { limit?: number; compact
             </div>
             <div className="market-row__meta">
               <StatusPill status={m.status} verdict={m.verdict} />
-              <span className="market-row__price">{m.price == null ? <span className="muted">No price yet</span> : `YES ${Math.round(m.price * 100)}%`}</span>
+              <span className="market-row__price">{m.status === "resolved" && m.verdict ? `Resolved ${m.verdict}` : m.price == null ? <span className="muted">No price yet</span> : `YES ${Math.round(m.price * 100)}%`}</span>
             </div>
-            <div className={`market-row__bar${m.price == null ? " market-row__bar--none" : ""}`} aria-hidden>
-              {m.price != null && <span style={{ width: `${m.price * 100}%` }} />}
+            <div className={`market-row__bar${m.price == null || m.status === "resolved" ? " market-row__bar--none" : ""}`} aria-hidden>
+              {m.price != null && m.status !== "resolved" && <span style={{ width: `${m.price * 100}%` }} />}
             </div>
           </li>
         );

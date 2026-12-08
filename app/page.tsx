@@ -41,7 +41,7 @@ export default function Home() {
             <Link href="/markets" className="btn btn--primary">Browse markets</Link>
             <Link href="/new" className="btn btn--secondary">Create a market</Link>
           </div>
-          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Anyone can create a market on devnet, within daily caps. Viewing and trading stay public.</p>
+          <p className="muted" style={{ marginTop: "var(--s-3)" }}>Public creation is capped and depends on the server's devnet funds. Viewing and trading stay public.</p>
         </div>
         {featured ? (
           <Link href={`/m/${featured.record.marketId}`} className="slip hero-slip featured-link">
