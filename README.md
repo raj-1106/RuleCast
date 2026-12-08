@@ -1,6 +1,8 @@
+<img src="public/logo.svg" alt="RuleCast logo" width="120">
+
 # RuleCast
 
-**Turn a tweet into a prediction market with rules you can check.**
+"Turn a tweet into a prediction market with rules you can check."
 
 Someone posts a claim. RuleCast turns it into a market with a fixed question, YES and NO rules, a named source and a deadline, and settles it against that source on Solana.
 
@@ -8,7 +10,7 @@ Someone posts a claim. RuleCast turns it into a market with a fixed question, YE
 
 Live: https://32.236.133.192.sslip.io/ (Solana devnet, mock USDC, no real value)
 
-Pitch video: [add link]
+Pitch video: https://youtu.be/S2eT_pvWhrg
 
 Technical video: [add link]
 
