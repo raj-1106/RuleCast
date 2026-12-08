@@ -158,6 +158,12 @@ test("draftSpec sends MarketSpec schema to gemini", async () => {
   assert.ok(JSON.parse(calls[0].init.body as string).response_format.schema.properties.deadline);
 });
 
+test("draftSpec does not offer Gemini the template field and drops one it returns anyway", async () => {
+  const { f, calls } = fakeFetch(reply(JSON.stringify({ ...valid, template: { kind: "none" } })));
+  assert.deepEqual(await draftSpec("t", geminiLlm({ apiKey: KEY, model: "m", fetch: f })), valid);
+  assert.equal(JSON.parse(calls[0].init.body as string).response_format.schema.properties.template, undefined);
+});
+
 test("resolver: invalid gemini output leads to HOLD", async () => {
   process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "perps-llm-"));
   const spec: MarketSpec = { question: "Q?", resolvesYesIf: "y", resolvesNoIf: "n", sourceUrl: "https://example.com/s", deadline: 10 };
