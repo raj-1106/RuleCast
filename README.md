@@ -12,7 +12,7 @@ Live: https://32.236.133.192.sslip.io/ (Solana devnet, mock USDC, no real value)
 
 Pitch video: https://youtu.be/S2eT_pvWhrg
 
-Technical video: [add link]
+Technical video: https://youtu.be/4XJN-4cbavM
 
 Screenshots: to add, captured on the live devnet site.
 
